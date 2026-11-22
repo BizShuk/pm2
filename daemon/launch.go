@@ -158,6 +158,7 @@ func (pm *ProcessManager) launchProcessWith(name string, req *model.AppStartReq,
 			if restartErr != nil {
 				cronStatus = "failed"
 				pm.recordLaunchFailure(ns, name, runhistory.TriggerCronRestart, restartErr)
+				pm.notifyLaunchFailure(ns, name, runhistory.TriggerCronRestart, restartErr)
 			}
 			// Unlike a one-shot cron task, cron_restart reboots a
 			// long-lived process: "the child is still running" is its

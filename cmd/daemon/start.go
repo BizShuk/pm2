@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	cliruntime "github.com/bizshuk/pm2/cmd/runtime"
@@ -101,6 +102,17 @@ func WebConfig(cmd *cobra.Command) (string, int) {
 	return host, port
 }
 
+// SlackConfig resolves Slack failure-notification credentials from flat
+// viper keys (slack_bot_token, slack_channel_id, slack_webhook_url), which
+// merge settings.json, .env, and OS environment variables.
+func SlackConfig() daemonruntime.SlackConfig {
+	return daemonruntime.SlackConfig{
+		BotToken:   strings.TrimSpace(viper.GetString("slack_bot_token")),
+		ChannelID:  strings.TrimSpace(viper.GetString("slack_channel_id")),
+		WebhookURL: strings.TrimSpace(viper.GetString("slack_webhook_url")),
+	}
+}
+
 // RunStart is the shared handler for `pm2 daemon start` and `pm2 start`.
 func RunStart(cmd *cobra.Command, _ []string) error {
 	foreground, err := cmd.Flags().GetBool("foreground")
@@ -111,6 +123,7 @@ func RunStart(cmd *cobra.Command, _ []string) error {
 		srv := daemonruntime.NewServer(cliruntime.PM2Home())
 		srv.WebHost, srv.WebPort = WebConfig(cmd)
 		srv.RemoteHost, srv.RemotePort = RemoteConfig(cmd)
+		srv.Slack = SlackConfig()
 		err := srv.Listen(cliruntime.SocketPath())
 		if errors.Is(err, daemonruntime.ErrAlreadyRunning) {
 			// Exit 0, deliberately. The request was "make sure a daemon

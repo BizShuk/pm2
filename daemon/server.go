@@ -38,6 +38,9 @@ type Server struct {
 	RemoteHost string
 	RemotePort int
 
+	// Slack configures task failure notifications sent to a Slack channel.
+	Slack SlackConfig
+
 	web    webState
 	remote remoteState
 }
@@ -81,6 +84,7 @@ func (s *Server) Listen(socketPath string) error {
 
 	s.StartMetricsCollector()
 	s.pruneHistory()
+	s.startNotifier()
 	s.startWorkflows()
 	s.startRemote()
 	s.startWeb()

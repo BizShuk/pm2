@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/bizshuk/gosdk/notify"
 	"github.com/bizshuk/pm2/cron"
 	"github.com/bizshuk/pm2/daemon/executor"
 	"github.com/bizshuk/pm2/daemon/logstream"
@@ -81,6 +82,7 @@ type ProcessManager struct {
 	webStatus    *webState
 	remoteStatus *remoteState
 	remoteHub    *remote.Hub
+	notifier     notify.Notifier
 	startedAt    time.Time
 	RestartDelay time.Duration
 

@@ -24,12 +24,14 @@ func (pm *ProcessManager) onProcessExit(mp *ManagedProcess, exit executor.ExitIn
 		snapshot process.ProcessInfo
 		runID    string
 		trigger  string
+		failed   bool
 	)
 	pm.reg.UpdateInfo(key, func(mp *ManagedProcess) {
 		mp.Info.PID = 0
 		if !mp.stopping {
 			if exit.Err != nil {
 				mp.Info.Status = process.StatusErrored
+				failed = true
 			} else {
 				mp.Info.Status = process.StatusStopped
 			}
@@ -64,6 +66,11 @@ func (pm *ProcessManager) onProcessExit(mp *ManagedProcess, exit executor.ExitIn
 		pm.reg.UpdateCronOutcome(key, outcome)
 	}
 
+	var failureMsg string
+	if failed && pm.notifier != nil {
+		failureMsg = pm.buildTaskFailureMessage(snapshot, trigger, exit)
+	}
+
 	if shouldRestart {
 		go func() {
 			time.Sleep(pm.RestartDelay)
@@ -89,6 +96,10 @@ func (pm *ProcessManager) onProcessExit(mp *ManagedProcess, exit executor.ExitIn
 			req := &model.AppStartReq{AppConfig: appCfg}
 			_, _ = pm.launchProcessWith(procNm, req, runhistory.TriggerAutoRestart)
 		}()
+	}
+
+	if failureMsg != "" {
+		pm.sendNotification(key, failureMsg)
 	}
 }
 
@@ -171,6 +182,7 @@ func (pm *ProcessManager) triggerCron(ns, name string, originalReq *model.AppSta
 	if err != nil {
 		cronStatus = "failed"
 		pm.recordLaunchFailure(ns, name, runhistory.TriggerCron, err)
+		pm.notifyLaunchFailure(ns, name, runhistory.TriggerCron, err)
 	}
 	pm.reg.UpdateCronStatus(key, firedAt, cronStatus)
 }

@@ -707,6 +707,15 @@ the webhook.
 | `pm2 task stop` (any exit code)     | No restart — `stopping` flag suppresses it   |
 | `cron_restart` fires           | Forced restart regardless of current status  |
 
+### Slack failure notifications
+
+When `SLACK_BOT_TOKEN` and `SLACK_CHANNEL_ID` (or `SLACK_WEBHOOK_URL` as a
+fallback) are configured in `~/.config/pm2/.env` or the daemon environment,
+every non-zero task exit that was not a deliberate stop sends a Slack message
+with the host name, task key (`namespace:name`), exit reason, the last 10
+stdout log lines, and the last 10 stderr error log lines. To switch channels,
+update `SLACK_CHANNEL_ID` in `~/.config/pm2/.env` (or the daemon environment).
+
 ---
 
 ## Cron expression format

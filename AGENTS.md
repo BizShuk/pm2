@@ -213,6 +213,8 @@ pm2/
 │   ├── logging.go            installLog/installLogOrWarn — routes the daemon's
 │   │                         own slog output to a rotating logfile.Writer on
 │   │                         <home>/logs/daemon.log
+│   ├── notify.go             Slack task failure notifications (host, task,
+│   │                         exit reason, last 10 stdout/stderr log lines)
 │   ├── helpers.go            getAppVersion() — version probe from package.json
 │   ├── server_test.go        daemon server unit tests
 │   ├── process_registry_test.go  ProcessRegistry unit + concurrency tests
