@@ -142,8 +142,12 @@ func RunTasks(cmd *cobra.Command, args []string) error {
 				AppConfig: app,
 			},
 		}
-		// CLI environment snapshot travels in the embedded AppConfig.
-		req.App.AppConfig.BaseEnv = os.Environ()
+		// CLI environment snapshot travels in the embedded AppConfig for
+		// local applies only; shipping macOS PATH/env to a Linux remote
+		// daemon would break remote commands.
+		if !cliruntime.IsRemoteTarget() {
+			req.App.AppConfig.BaseEnv = os.Environ()
+		}
 
 		resp, err := client.Send(req)
 		if err != nil {
@@ -213,12 +217,13 @@ func registerWorkflows(workflows []workflow.Config, out io.Writer) error {
 		return nil
 	}
 
-	// The CLI environment snapshot travels with the definition for the
-	// same reason it does for an app: without it a stage script runs
-	// with the daemon's minimal PATH instead of the user's.
-	baseEnv := os.Environ()
-	for i := range workflows {
-		workflows[i].BaseEnv = baseEnv
+	// The CLI environment snapshot travels with the definition for local
+	// applies only.
+	if !cliruntime.IsRemoteTarget() {
+		baseEnv := os.Environ()
+		for i := range workflows {
+			workflows[i].BaseEnv = baseEnv
+		}
 	}
 
 	client := cliruntime.NewCLIClient(cliruntime.SocketPath())

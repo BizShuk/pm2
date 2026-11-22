@@ -54,3 +54,30 @@ func TestUIWarnsAboutTheOpenEndpoint(t *testing.T) {
 		t.Error("the dashboard must state that it is unauthenticated")
 	}
 }
+
+// TestHistoryFetchesFailuresSeparately: the newest 100 task runs are
+// filled by frequent successful crons, so a client-side "failed" filter
+// over that page shows nothing even when the journal holds failures.
+func TestHistoryFetchesFailuresSeparately(t *testing.T) {
+	page := string(indexHTML)
+	for _, needle := range []string{
+		`/api/tasks/runs?limit=100&status=failed`,
+		`/api/workflows/runs?limit=100&status=failed`,
+	} {
+		if !strings.Contains(page, needle) {
+			t.Errorf("history must request %s; filtering the newest page cannot see a failure buried behind successful crons", needle)
+		}
+	}
+}
+
+func TestUIIncludesLiveLogStreamView(t *testing.T) {
+	page := string(indexHTML)
+	for _, needle := range []string{
+		`data-tab="logs"`,
+		`new EventSource("/api/logs/stream?"`,
+	} {
+		if !strings.Contains(page, needle) {
+			t.Errorf("index.html missing %q for live log streaming UI", needle)
+		}
+	}
+}

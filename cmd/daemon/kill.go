@@ -44,7 +44,10 @@ var KillCmd = &cobra.Command{
 // is in the process of tearing itself down. The CLI does not need
 // to wait or reconnect.
 func runKill(_ *cobra.Command, _ []string) error {
-	resp, err := model.SendRequest(cliruntime.SocketPath(), model.Request{Command: model.CmdKill})
+	resp, err := model.SendRequest(cliruntime.SocketPath(), model.Request{
+		Command: model.CmdKill,
+		Target:  cliruntime.TargetHost(),
+	})
 	if err != nil {
 		// No reachable daemon — nothing to kill.
 		fmt.Println("PM2 daemon is not running.")

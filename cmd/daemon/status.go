@@ -48,7 +48,10 @@ var StatusCmd = &cobra.Command{
 func runStatus(_ *cobra.Command, _ []string) error {
 	sock := cliruntime.SocketPath()
 
-	resp, err := model.SendRequest(sock, model.Request{Command: model.CmdStatus})
+	resp, err := model.SendRequest(sock, model.Request{
+		Command: model.CmdStatus,
+		Target:  cliruntime.TargetHost(),
+	})
 	if err != nil {
 		// No reachable daemon — treat as a no-op.
 		fmt.Println("PM2 daemon is not running.")
@@ -69,6 +72,9 @@ func runStatus(_ *cobra.Command, _ []string) error {
 	uptimeStr := uptime.String()
 
 	fmt.Println("PM2 daemon")
+	if info.Hostname != "" {
+		fmt.Printf("  hostname:    %s\n", info.Hostname)
+	}
 	fmt.Printf("  status:      running\n")
 	fmt.Printf("  pid:         %d\n", info.PID)
 	fmt.Printf("  started:     %s (%s ago)\n",
@@ -87,6 +93,14 @@ func runStatus(_ *cobra.Command, _ []string) error {
 		fmt.Printf("  web:         %s (LAN, no authentication)\n", info.WebAddr)
 	default:
 		fmt.Printf("  web:         disabled\n")
+	}
+	switch {
+	case info.RemoteError != "":
+		fmt.Printf("  remote:      unavailable (%s)\n", info.RemoteError)
+	case info.RemoteAddr != "":
+		fmt.Printf("  remote:      %s\n", info.RemoteAddr)
+	default:
+		fmt.Printf("  remote:      disabled\n")
 	}
 	return nil
 }

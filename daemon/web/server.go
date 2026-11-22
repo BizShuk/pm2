@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,9 +21,13 @@ type Server struct {
 	host    string
 	port    int
 
-	limiter  *rateLimiter
-	listener net.Listener
-	srv      *http.Server
+	limiter         *rateLimiter
+	listener        net.Listener
+	srv             *http.Server
+	closing         chan struct{}
+	closeOnce       sync.Once
+	activeStreams   atomic.Int32
+	streamHeartbeat time.Duration
 }
 
 // New returns a server for the given host and port. Passing DefaultHost
@@ -34,7 +40,14 @@ func New(b Backend, h HistoryReader, host string, port int) *Server {
 	if port == 0 {
 		port = DefaultPort
 	}
-	return &Server{backend: b, history: h, host: host, port: port, limiter: newRateLimiter()}
+	return &Server{
+		backend: b,
+		history: h,
+		host:    host,
+		port:    port,
+		limiter: newRateLimiter(),
+		closing: make(chan struct{}),
+	}
 }
 
 // Bind claims the TCP port.
@@ -94,6 +107,11 @@ func (s *Server) URL() string {
 // Close stops accepting and drains briefly. The daemon's kill path exits
 // the process outright, so this matters mainly to tests.
 func (s *Server) Close() error {
+	s.closeOnce.Do(func() {
+		if s.closing != nil {
+			close(s.closing)
+		}
+	})
 	if s.srv == nil {
 		return nil
 	}

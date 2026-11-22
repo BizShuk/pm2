@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
@@ -90,5 +92,73 @@ func assertTimestampedExecutorLines(t *testing.T, path string, messages []string
 		if got := prefix.ReplaceAllString(line, ""); got != messages[i] {
 			t.Errorf("line %d message = %q, want %q", i, got, messages[i])
 		}
+	}
+}
+
+type recordedChunk struct {
+	ns, name, stream, data string
+}
+
+type capturePublisher struct {
+	mu     sync.Mutex
+	chunks chan recordedChunk
+}
+
+func (c *capturePublisher) Publish(namespace, name, stream string, data []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.chunks <- recordedChunk{ns: namespace, name: name, stream: stream, data: string(data)}
+}
+
+func TestStartStreamsUnbufferedOutputInRealTime(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	pub := &capturePublisher{chunks: make(chan recordedChunk, 16)}
+	exec := NewExecutor(dir)
+	exec.SetLogPublisher(pub)
+
+	req := &model.AppStartReq{AppConfig: process.AppConfig{
+		Name:       "streamer",
+		Script:     `printf 'part1'; sleep 0.2; printf 'part2\n' >&2`,
+		ConfigFile: filepath.Join(dir, "ecosystem.config.js"),
+		CWD:        dir,
+		BaseEnv:    os.Environ(),
+	}}
+
+	result, err := exec.Start(req, "streamer", nil)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		exec.Watch(result.Cmd, result.OutF, result.ErrF, result.Watcher, nil, nil)
+		close(done)
+	}()
+
+	// "part1" has no trailing newline and must arrive BEFORE the process exits.
+	select {
+	case chunk := <-pub.chunks:
+		if chunk.ns != "default" || chunk.name != "streamer" || chunk.stream != "stdout" || chunk.data != "part1" {
+			t.Fatalf("unexpected first chunk: %+v", chunk)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for unbuffered stdout partial write")
+	}
+
+	select {
+	case chunk := <-pub.chunks:
+		if chunk.stream != "stderr" || chunk.data != "part2\n" {
+			t.Fatalf("unexpected second chunk: %+v", chunk)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for stderr write")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for process exit")
 	}
 }

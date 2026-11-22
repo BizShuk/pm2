@@ -10,6 +10,7 @@ import (
 	_ "github.com/bizshuk/gosdk/log" // initialize gosdk slog default handler
 
 	"github.com/bizshuk/pm2/daemon/network"
+	"github.com/bizshuk/pm2/daemon/remote"
 	"github.com/bizshuk/pm2/daemon/web"
 )
 
@@ -32,7 +33,13 @@ type Server struct {
 	WebHost string
 	WebPort int
 
-	web webState
+	// RemoteHost and RemotePort configure the remote-control TCP listener.
+	// Disabled when RemotePort <= 0.
+	RemoteHost string
+	RemotePort int
+
+	web    webState
+	remote remoteState
 }
 
 // NewServer returns a new Server initialised with a ProcessManager for
@@ -44,8 +51,11 @@ func NewServer(homeDir string) *Server {
 		ProcessManager: pm,
 		WebHost:        web.DefaultHost,
 		WebPort:        web.DefaultPort,
+		RemoteHost:     remote.DefaultHost,
+		RemotePort:     0,
 	}
 	pm.webStatus = &srv.web
+	pm.remoteStatus = &srv.remote
 	return srv
 }
 
@@ -72,6 +82,7 @@ func (s *Server) Listen(socketPath string) error {
 	s.StartMetricsCollector()
 	s.pruneHistory()
 	s.startWorkflows()
+	s.startRemote()
 	s.startWeb()
 
 	go s.startAutoResurrect()

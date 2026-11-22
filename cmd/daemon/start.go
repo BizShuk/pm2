@@ -11,6 +11,7 @@ import (
 
 	cliruntime "github.com/bizshuk/pm2/cmd/runtime"
 	daemonruntime "github.com/bizshuk/pm2/daemon"
+	daemonremote "github.com/bizshuk/pm2/daemon/remote"
 	"github.com/bizshuk/pm2/daemon/web"
 	"github.com/bizshuk/pm2/model"
 	"github.com/spf13/cobra"
@@ -45,6 +46,29 @@ func BindStartFlags(command *cobra.Command) {
 	command.Flags().BoolP("foreground", "f", false, "Run the daemon in the foreground (blocking)")
 	command.Flags().String("web-host", "", "Address the web dashboard binds to (default "+web.DefaultHost+")")
 	command.Flags().Int("web-port", -1, "Port for the web dashboard and webhook; 0 disables it (default "+strconv.Itoa(web.DefaultPort)+")")
+	command.Flags().String("remote-host", "", "Address the remote-control TCP socket binds to (default "+daemonremote.DefaultHost+")")
+	command.Flags().Int("remote-port", -1, "Port for the remote-control TCP socket; 0 disables it (recommended "+strconv.Itoa(daemonremote.DefaultPort)+")")
+}
+
+// RemoteConfig resolves the remote-control TCP listener settings:
+// flag > flat viper key (remote_host / remote_port) > default.
+func RemoteConfig(cmd *cobra.Command) (string, int) {
+	host := viper.GetString("remote_host")
+	if host == "" {
+		host = daemonremote.DefaultHost
+	}
+	if flagHost, err := cmd.Flags().GetString("remote-host"); err == nil && flagHost != "" {
+		host = flagHost
+	}
+
+	port := 0
+	if viper.IsSet("remote_port") {
+		port = viper.GetInt("remote_port")
+	}
+	if flagPort, err := cmd.Flags().GetInt("remote-port"); err == nil && flagPort >= 0 {
+		port = flagPort
+	}
+	return host, port
 }
 
 // WebConfig resolves the dashboard's address, most specific source first:
@@ -86,6 +110,7 @@ func RunStart(cmd *cobra.Command, _ []string) error {
 	if foreground {
 		srv := daemonruntime.NewServer(cliruntime.PM2Home())
 		srv.WebHost, srv.WebPort = WebConfig(cmd)
+		srv.RemoteHost, srv.RemotePort = RemoteConfig(cmd)
 		err := srv.Listen(cliruntime.SocketPath())
 		if errors.Is(err, daemonruntime.ErrAlreadyRunning) {
 			// Exit 0, deliberately. The request was "make sure a daemon
@@ -101,7 +126,8 @@ func RunStart(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	host, port := WebConfig(cmd)
-	return startAsBackground(host, port)
+	remoteHost, remotePort := RemoteConfig(cmd)
+	return startAsBackground(host, port, remoteHost, remotePort)
 }
 
 // startAsBackground re-execs the current binary with
@@ -111,7 +137,7 @@ func RunStart(cmd *cobra.Command, _ []string) error {
 // the user can `tail -f` them after the fact. Setpgid ensures the
 // daemon is its own process group leader (so `pm2 daemon kill` can
 // later signal the whole tree if needed).
-func startAsBackground(webHost string, webPort int) error {
+func startAsBackground(webHost string, webPort int, remoteHost string, remotePort int) error {
 	// A daemon is a singleton per socket. Without this check the
 	// spawn "succeeds" and prints a start message while the child
 	// immediately dies on the listener's own singleton guard —
@@ -158,11 +184,9 @@ func startAsBackground(webHost string, webPort int) error {
 	}
 	defer errF.Close()
 
-	// The web flags have to travel into the re-exec argv. The child
-	// re-reads viper on its own, but a flag the user typed here would
-	// otherwise be silently dropped by the detach.
 	cmd := exec.Command(exe, "daemon", "start", "--foreground",
-		"--web-host", webHost, "--web-port", strconv.Itoa(webPort))
+		"--web-host", webHost, "--web-port", strconv.Itoa(webPort),
+		"--remote-host", remoteHost, "--remote-port", strconv.Itoa(remotePort))
 	cmd.Stdout = outF
 	cmd.Stderr = errF
 	cmd.Stdin = nil

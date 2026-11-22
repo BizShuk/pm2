@@ -16,16 +16,28 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"service": "pm2", "ok": true})
 }
 
-func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, newDaemonView(s.backend.DaemonStatus()))
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	b, _, ok := s.resolveHost(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, newDaemonView(b.DaemonStatus()))
 }
 
 func (s *Server) handleTasks(w http.ResponseWriter, r *http.Request) {
-	writeJSONCached(w, r, newTaskViews(s.backend.ListTasks()))
+	b, _, ok := s.resolveHost(w, r)
+	if !ok {
+		return
+	}
+	writeJSONCached(w, r, newTaskViews(b.ListTasks()))
 }
 
 func (s *Server) handleTaskRuns(w http.ResponseWriter, r *http.Request) {
-	records, err := s.history.RecentTasks(queryFrom(r))
+	_, h, ok := s.resolveHost(w, r)
+	if !ok {
+		return
+	}
+	records, err := h.RecentTasks(queryFrom(r))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "read task history: "+err.Error())
 		return

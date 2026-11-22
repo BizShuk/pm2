@@ -15,7 +15,13 @@ import (
 // may import the other. Unlike cmd/runtime's CLIClient this never spawns a
 // daemon: an observer asking "what is running" must not change the answer.
 func ListProcesses(socketPath string) ([]process.ProcessInfo, error) {
-	response, err := SendRequest(socketPath, Request{Command: CmdList})
+	return ListProcessesFor(socketPath, "")
+}
+
+// ListProcessesFor asks the daemon for the process list of target
+// ("" or "local" for the local daemon, or a connected remote host name).
+func ListProcessesFor(socketPath, target string) ([]process.ProcessInfo, error) {
+	response, err := SendRequest(socketPath, Request{Command: CmdList, Target: target})
 	if err != nil {
 		return nil, err
 	}

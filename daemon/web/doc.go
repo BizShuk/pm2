@@ -1,5 +1,6 @@
 // Package web serves pm2's HTTP interface: a browser dashboard over the
-// tasks and workflows the daemon manages, and a webhook that triggers a
+// tasks and workflows the daemon manages, live unbuffered task log
+// streaming (SSE / NDJSON / plain text), and a webhook that triggers a
 // workflow run.
 //
 // # An admin console on the LAN, with no authentication

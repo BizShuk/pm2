@@ -10,6 +10,7 @@ import (
 	sdkcmd "github.com/bizshuk/gosdk/cmd"
 	sdkconfig "github.com/bizshuk/gosdk/config"
 	"github.com/bizshuk/gosdk/metric"
+	cliruntime "github.com/bizshuk/pm2/cmd/runtime"
 	"github.com/spf13/cobra"
 )
 
@@ -30,6 +31,12 @@ var Cmd = &cobra.Command{
 func init() {
 	sdkconfig.Default(sdkconfig.WithAppName("pm2"))
 
+	Cmd.PersistentFlags().StringVarP(
+		cliruntime.TargetHostFlagPtr(),
+		"host", "H", "",
+		`Target PM2 daemon ("local" or a connected remote hostname; env PM2_HOST)`,
+	)
+
 	Cmd.AddCommand(
 		StartCmd,
 		ApplyCmd,
@@ -39,6 +46,7 @@ func init() {
 		ResurrectCmd,
 		StartupCmd,
 		DaemonCmd,
+		RemoteCmd,
 		GpuCmd,
 		TaskCmd,
 		WorkflowCmd,

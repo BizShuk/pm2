@@ -25,10 +25,14 @@ body {
   font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
 header {
-  display:flex; flex-wrap:wrap; gap:8px 20px; align-items:baseline;
+  display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center;
   padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel);
 }
-h1 { font-size:16px; margin:0 12px 0 0; letter-spacing:.5px; }
+h1 { font-size:16px; margin:0 4px 0 0; letter-spacing:.5px; }
+#hostSelect {
+  font:inherit; font-size:12px; color:var(--text); background:var(--bg);
+  border:1px solid var(--line); border-radius:6px; padding:3px 10px; cursor:pointer;
+}
 .meta { color:var(--muted); font-size:12px; }
 .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
 .dot.live { background:var(--online); } .dot.stale { background:var(--errored); }
@@ -69,11 +73,43 @@ pre {
   border:1px solid var(--line); border-radius:999px; padding:3px 12px;
 }
 .chips button.on { color:var(--text); border-color:var(--accent); }
+.chips .n { color:var(--muted); margin-left:4px; }
+tr.group td {
+  padding:10px 14px 4px; color:var(--muted); font-size:11px; font-weight:600;
+  letter-spacing:.6px; text-transform:uppercase; background:var(--bg);
+}
+.logbar {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px;
+  padding:10px 14px; border-bottom:1px solid var(--line);
+}
+.logbar select, .logbar button {
+  font:inherit; font-size:12px; color:var(--text); background:var(--bg);
+  border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer;
+}
+.logbar button.on { border-color:var(--accent); color:var(--accent); }
+.logbar .spacer { flex:1; }
+.logview {
+  margin:0; padding:12px 14px; height:480px; overflow:auto;
+  background:var(--bg); font-size:12px; line-height:1.5; white-space:pre-wrap; word-break:break-word;
+}
+.logview .stderr { color:var(--errored); }
+.logview .tag { color:var(--muted); margin-right:6px; user-select:none; }
+.logview .logrow { display:block; }
+.logview .logstatus { margin-right:6px; user-select:none; }
+.subhead {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:6px 14px; border-bottom:1px solid var(--line); font-size:12px; color:var(--muted);
+}
+.subhead button {
+  font:inherit; font-size:12px; color:var(--accent); background:none;
+  border:1px solid var(--line); border-radius:6px; padding:2px 10px; cursor:pointer;
+}
 </style>
 </head>
 <body>
 <header>
   <h1>pm2</h1>
+  <select id="hostSelect" aria-label="Target host"><option value="local">local</option></select>
   <span class="meta"><span id="dot" class="dot stale"></span><span id="conn">connecting…</span></span>
   <span class="meta" id="daemon"></span>
 </header>
@@ -81,12 +117,32 @@ pre {
 
 <nav>
   <button data-tab="tasks" class="on">Tasks</button>
+  <button data-tab="logs">Logs</button>
   <button data-tab="workflows">Workflows</button>
   <button data-tab="history">History</button>
 </nav>
 
 <main>
-  <section id="tasks" class="on"><div class="empty">Loading…</div></section>
+  <section id="tasks" class="on">
+    <div class="chips" id="nsChips"></div>
+    <div id="tasksBody"><div class="empty">Loading…</div></div>
+  </section>
+  <section id="logs">
+    <div class="logbar">
+      <select id="logTarget"><option value="">All tasks</option></select>
+      <div class="chips" id="logStreamChips" style="padding:0">
+        <button data-stream="" class="on">All</button>
+        <button data-stream="stdout">stdout</button>
+        <button data-stream="stderr">stderr</button>
+      </div>
+      <button id="logFollow" class="on">Follow</button>
+      <button id="logPause">Pause</button>
+      <button id="logClear">Clear</button>
+      <span class="spacer"></span>
+      <span class="meta" id="logConn">idle</span>
+    </div>
+    <div id="logLines" class="logview"><div class="empty">Open this tab to stream live logs.</div></div>
+  </section>
   <section id="workflows"><div class="empty">Loading…</div></section>
   <section id="history">
     <div class="chips" id="filters">
@@ -103,11 +159,33 @@ pre {
 "use strict";
 
 var TICK_FAST = 2000, TICK_SLOW = 5000, BACKOFF = 30000;
+var MAX_LOG_NODES = 2000;
 var state = {
-  tab: "tasks", filter: "all", failures: 0,
+  host: loadHost(), hosts: [],
+  tab: "tasks", filter: "all", ns: loadNs(), failures: 0,
   openTask: null, openRun: null, openStage: null,
-  tasks: [], workflows: [], runs: [], taskRuns: [], stageLog: ""
+  tasks: [], workflows: [], runs: [], taskRuns: [], stageLog: "",
+  logTarget: "", logStream: "", logFollow: true, logPaused: false, logSource: null
 };
+
+function loadHost() {
+  try {
+    var q = new URLSearchParams(window.location.search).get("host");
+    if (q) return q;
+    return localStorage.getItem("pm2.host") || "local";
+  } catch (e) { return "local"; }
+}
+function saveHost(h) { try { localStorage.setItem("pm2.host", h); } catch (e) {} }
+
+function apiURL(path) {
+  if (!state.host || state.host === "local") return path;
+  return path + (path.indexOf("?") === -1 ? "?" : "&") + "host=" + encodeURIComponent(state.host);
+}
+
+/* The chosen namespace chip is a per-viewer convenience: losing it
+   (private window, blocked storage) only resets the view to All. */
+function loadNs() { try { return localStorage.getItem("pm2.ns") || "All"; } catch (e) { return "All"; } }
+function saveNs(ns) { try { localStorage.setItem("pm2.ns", ns); } catch (e) {} }
 
 function esc(s) {
   return String(s == null ? "" : s)
@@ -120,10 +198,70 @@ function ms(v) { return !v ? "—" : v < 1000 ? v + "ms" : (v / 1000).toFixed(1)
 function mem(b) { return !b ? "—" : (b / 1048576).toFixed(1) + " MB"; }
 function exitOf(s) { return s.signal ? s.signal : (s.exit_code === null || s.exit_code === undefined ? "—" : s.exit_code); }
 
+/* Newest-N is the wrong window for history: a handful of hourly crons
+   that exit 0 fill it, and a failure from this morning never arrives.
+   The failed query walks the journal for that status, then the two
+   pages are merged so All still shows recent successes beside them. */
+function mergeRuns(pages) {
+  var seen = {};
+  var out = [];
+  pages.forEach(function (rows) {
+    (rows || []).forEach(function (r) {
+      if (r.run_id && seen[r.run_id]) return;
+      if (r.run_id) seen[r.run_id] = true;
+      out.push(r);
+    });
+  });
+  out.sort(function (a, b) {
+    var ta = a.ts || a.finished_at || a.started_at || "";
+    var tb = b.ts || b.finished_at || b.started_at || "";
+    return ta < tb ? 1 : ta > tb ? -1 : 0;
+  });
+  return out;
+}
+
+async function loadTaskRuns() {
+  var name = state.openTask ? "&name=" + encodeURIComponent(state.openTask) : "";
+  var recent = await get("/api/tasks/runs?limit=100" + name);
+  var failed = await get("/api/tasks/runs?limit=100&status=failed" + name);
+  state.taskRuns = mergeRuns([recent, failed]);
+}
+
+async function loadWorkflowRuns() {
+  var recent = await get("/api/workflows/runs?limit=100");
+  var failed = await get("/api/workflows/runs?limit=100&status=failed");
+  state.runs = mergeRuns([recent, failed]);
+}
+
 async function get(path) {
+  var res = await fetch(apiURL(path), { headers: { "Accept": "application/json" } });
+  if (!res.ok) throw new Error(res.status + " " + res.statusText);
+  return res.json();
+}
+
+async function getRaw(path) {
   var res = await fetch(path, { headers: { "Accept": "application/json" } });
   if (!res.ok) throw new Error(res.status + " " + res.statusText);
   return res.json();
+}
+
+function renderHostSelect() {
+  var sel = document.getElementById("hostSelect");
+  if (!sel || !state.hosts.length) return;
+  var found = false;
+  var opts = state.hosts.map(function (h) {
+    if (h.name === state.host) found = true;
+    var label = h.local
+      ? ("local" + (h.hostname ? " (" + h.hostname + ")" : ""))
+      : (h.name + (h.connected ? "" : " (offline)"));
+    return '<option value="' + esc(h.name) + '">' + esc(label) + '</option>';
+  });
+  sel.innerHTML = opts.join("");
+  if (!found) {
+    state.host = "local";
+    saveHost("local");
+  }
+  sel.value = state.host;
 }
 
 function rows(head, body) {
@@ -132,25 +270,53 @@ function rows(head, body) {
 }
 
 /* ── Tasks ───────────────────────────────────────────────────────── */
+/* Grouped by namespace — the same chips pm2 monitor shows. The API
+   already returns namespace-then-ID order, so rows keep their place
+   across polls; nothing here re-sorts by a value that moves (CPU, mem). */
+function nsOf(t) { return t.namespace || "default"; }
+
+function renderNsChips(groups) {
+  var names = Object.keys(groups);
+  if (state.ns !== "All" && !groups[state.ns]) state.ns = "All";
+  var chip = function (ns, n) {
+    return "<button data-ns='" + esc(ns) + "'" + (state.ns === ns ? " class='on'" : "") + ">" +
+      esc(ns) + "<span class='n'>" + n + "</span></button>";
+  };
+  document.getElementById("nsChips").innerHTML = chip("All", state.tasks.length) +
+    names.map(function (ns) { return chip(ns, groups[ns].length); }).join("");
+}
+
+function taskRow(t) {
+  var key = t.namespace + ":" + t.name;
+  var out = "<tr class='clickable' data-task='" + esc(key) + "'>" +
+    "<td>" + t.id + "</td><td>" + esc(t.name) + "</td>" +
+    "<td class='" + cls(t.status) + "'>" + esc(t.status) + "</td>" +
+    "<td>" + (t.pid || "—") + "</td><td>" + t.cpu.toFixed(1) + "%</td><td>" + mem(t.memory) + "</td>" +
+    "<td>" + t.restarts + "</td><td>" + esc(t.cron || t.cron_restart || "—") + "</td>" +
+    "<td class='" + cls(t.last_cron_status) + "'>" + esc(t.last_cron_status || "—") + "</td></tr>";
+  if (state.openTask === key) {
+    out += "<tr class='sub'><td colspan='9'>" +
+      "<div class='subhead'><span>Recent runs</span>" +
+      "<button data-stream-task='" + esc(key) + "'>Stream live logs</button></div>" +
+      renderTaskRuns() + "</td></tr>";
+  }
+  return out;
+}
+
 function renderTasks() {
-  var el = document.getElementById("tasks");
+  var el = document.getElementById("tasksBody");
+  var groups = {};
+  state.tasks.forEach(function (t) { (groups[nsOf(t)] = groups[nsOf(t)] || []).push(t); });
+  renderNsChips(groups);
   if (!state.tasks.length) { el.innerHTML = '<div class="empty">No tasks registered. Run: pm2 apply</div>'; return; }
 
-  var body = state.tasks.map(function (t) {
-    var key = t.namespace + ":" + t.name;
-    var out = "<tr class='clickable' data-task='" + esc(key) + "'>" +
-      "<td>" + t.id + "</td><td>" + esc(t.namespace) + "</td><td>" + esc(t.name) + "</td>" +
-      "<td class='" + cls(t.status) + "'>" + esc(t.status) + "</td>" +
-      "<td>" + (t.pid || "—") + "</td><td>" + t.cpu.toFixed(1) + "%</td><td>" + mem(t.memory) + "</td>" +
-      "<td>" + t.restarts + "</td><td>" + esc(t.cron || t.cron_restart || "—") + "</td>" +
-      "<td class='" + cls(t.last_cron_status) + "'>" + esc(t.last_cron_status || "—") + "</td></tr>";
-    if (state.openTask === key) {
-      out += "<tr class='sub'><td colspan='10'>" + renderTaskRuns() + "</td></tr>";
-    }
-    return out;
+  var shown = state.ns === "All" ? Object.keys(groups) : [state.ns];
+  var body = shown.map(function (ns) {
+    var head = state.ns === "All" ? "<tr class='group'><td colspan='9'>" + esc(ns) + " · " + groups[ns].length + "</td></tr>" : "";
+    return head + groups[ns].map(taskRow).join("");
   }).join("");
 
-  el.innerHTML = rows(["ID", "NS", "Name", "Status", "PID", "CPU", "Memory", "Restarts", "Schedule", "Last cron"], body);
+  el.innerHTML = rows(["ID", "Name", "Status", "PID", "CPU", "Memory", "Restarts", "Schedule", "Last cron"], body);
 }
 
 function renderTaskRuns() {
@@ -241,7 +407,25 @@ function renderRunDetail(run) {
 }
 
 /* ── Polling ─────────────────────────────────────────────────────── */
-function renderAll() { renderTasks(); renderWorkflows(); renderHistory(); }
+function syncLogTargets() {
+  var sel = document.getElementById("logTarget");
+  if (!sel) return;
+  var prev = state.logTarget;
+  var opts = ['<option value="">All tasks</option>'];
+  state.tasks.forEach(function (t) {
+    var key = nsOf(t) + ":" + t.name;
+    opts.push('<option value="' + esc(key) + '">' + esc(key) + '</option>');
+  });
+  sel.innerHTML = opts.join("");
+  if (prev && Array.prototype.some.call(sel.options, function (o) { return o.value === prev; })) {
+    sel.value = prev;
+  } else if (prev) {
+    sel.value = "";
+    state.logTarget = "";
+  }
+}
+
+function renderAll() { renderTasks(); syncLogTargets(); renderWorkflows(); renderHistory(); }
 
 function setConn(ok, note) {
   document.getElementById("dot").className = "dot " + (ok ? "live" : "stale");
@@ -250,9 +434,13 @@ function setConn(ok, note) {
 
 async function refresh() {
   try {
+    state.hosts = await getRaw("/api/hosts");
+    renderHostSelect();
+
     var status = await get("/api/status");
+    var hostLabel = state.host === "local" ? ("local" + (status.hostname ? " (" + status.hostname + ")" : "")) : state.host;
     document.getElementById("daemon").textContent =
-      "pid " + status.pid + " · " + status.process_count + " tasks · v" + status.version +
+      hostLabel + " · pid " + status.pid + " · " + status.process_count + " tasks · v" + status.version +
       (status.web_addr ? " · " + status.web_addr : "");
 
     var bar = document.getElementById("warnbar");
@@ -262,8 +450,8 @@ async function refresh() {
 
     state.tasks = await get("/api/tasks");
     state.workflows = await get("/api/workflows");
-    state.runs = await get("/api/workflows/runs?limit=100");
-    state.taskRuns = await get("/api/tasks/runs?limit=100" + (state.openTask ? "&name=" + encodeURIComponent(state.openTask) : ""));
+    await loadWorkflowRuns();
+    await loadTaskRuns();
 
     state.failures = 0;
     setConn(true, "live");
@@ -282,13 +470,196 @@ function schedule() {
   setTimeout(refresh, delay);
 }
 
+/* ── Live Logs (SSE) ─────────────────────────────────────────────── */
+function setLogStatus(msg) {
+  document.getElementById("logConn").textContent = msg;
+}
+
+function closeLogStream() {
+  if (state.logSource) {
+    state.logSource.close();
+    state.logSource = null;
+  }
+  state.logActiveRow = null;
+}
+
+function fmtLogDate(v) {
+  if (!v) return "";
+  var d = new Date(v);
+  if (isNaN(d.getTime())) return String(v);
+  return d.toLocaleString();
+}
+
+function appendLogChunk(chunk) {
+  var box = document.getElementById("logLines");
+  if (box.firstElementChild && box.firstElementChild.classList.contains("empty")) {
+    box.innerHTML = "";
+  }
+
+  var text = chunk.log == null ? "" : String(chunk.log);
+  var active = state.logActiveRow;
+  if (active && !active.complete && active.task === chunk.task && active.stream === chunk.stream) {
+    active.dateEl.textContent = "[" + fmtLogDate(chunk.date) + "]";
+    active.statusEl.className = "logstatus " + cls(chunk.status);
+    active.statusEl.textContent = chunk.status || "—";
+    active.textEl.appendChild(document.createTextNode(text));
+    active.complete = text.endsWith("\n");
+  } else {
+    var row = document.createElement("div");
+    row.className = "logrow" + (chunk.stream === "stderr" ? " stderr" : "");
+
+    var dateEl = document.createElement("span");
+    dateEl.className = "tag";
+    dateEl.textContent = "[" + fmtLogDate(chunk.date) + "]";
+    row.appendChild(dateEl);
+
+    var taskEl = document.createElement("span");
+    taskEl.className = "tag";
+    taskEl.textContent = chunk.task || chunk.name || "—";
+    row.appendChild(taskEl);
+
+    var statusEl = document.createElement("span");
+    statusEl.className = "logstatus " + cls(chunk.status);
+    statusEl.textContent = chunk.status || "—";
+    row.appendChild(statusEl);
+
+    var textEl = document.createElement("span");
+    textEl.appendChild(document.createTextNode(text));
+    row.appendChild(textEl);
+
+    box.appendChild(row);
+    while (box.childNodes.length > MAX_LOG_NODES) {
+      box.removeChild(box.firstChild);
+    }
+    state.logActiveRow = {
+      task: chunk.task,
+      stream: chunk.stream,
+      dateEl: dateEl,
+      statusEl: statusEl,
+      textEl: textEl,
+      complete: text.endsWith("\n")
+    };
+  }
+
+  if (state.logFollow) {
+    box.scrollTop = box.scrollHeight;
+  }
+}
+
+function openLogStream() {
+  closeLogStream();
+  if (state.tab !== "logs" || state.logPaused) {
+    setLogStatus(state.logPaused ? "paused" : "idle");
+    return;
+  }
+
+  var box = document.getElementById("logLines");
+  box.innerHTML = "";
+  setLogStatus("connecting…");
+
+  var params = new URLSearchParams();
+  if (state.host && state.host !== "local") params.set("host", state.host);
+  if (state.logTarget) params.set("target", state.logTarget);
+  if (state.logStream) params.set("stream", state.logStream);
+  params.set("tail", "100");
+
+  var es = new EventSource("/api/logs/stream?" + params.toString());
+  state.logSource = es;
+
+  es.addEventListener("ready", function () {
+    setLogStatus("streaming");
+  });
+
+  es.addEventListener("log", function (e) {
+    var chunk;
+    try { chunk = JSON.parse(e.data); } catch (_) { return; }
+    appendLogChunk(chunk);
+  });
+
+  es.addEventListener("dropped", function (e) {
+    var info;
+    try { info = JSON.parse(e.data); } catch (_) { return; }
+    var note = document.createElement("div");
+    note.className = "tag";
+    note.textContent = "[dropped " + info.dropped + " chunks: slow consumer]";
+    box.appendChild(note);
+    state.logActiveRow = null;
+  });
+
+  es.onerror = function () {
+    setLogStatus("reconnecting…");
+  };
+}
+
+function switchTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll("nav button").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === tab); });
+  document.querySelectorAll("main section").forEach(function (s) { s.classList.toggle("on", s.id === tab); });
+  if (tab === "logs") {
+    openLogStream();
+  } else {
+    closeLogStream();
+  }
+}
+
 /* ── Events ──────────────────────────────────────────────────────── */
+document.getElementById("hostSelect").addEventListener("change", function (e) {
+  state.host = e.target.value || "local";
+  saveHost(state.host);
+  state.openTask = null;
+  state.openRun = null;
+  state.openStage = null;
+  state.stageLog = "";
+  state.logTarget = "";
+  state.ns = "All";
+  if (state.tab === "logs") {
+    openLogStream();
+  }
+  refresh();
+});
+
 document.querySelector("nav").addEventListener("click", function (e) {
   var btn = e.target.closest("button[data-tab]");
   if (!btn) return;
-  state.tab = btn.dataset.tab;
-  document.querySelectorAll("nav button").forEach(function (b) { b.classList.toggle("on", b === btn); });
-  document.querySelectorAll("main section").forEach(function (s) { s.classList.toggle("on", s.id === state.tab); });
+  switchTab(btn.dataset.tab);
+});
+
+document.getElementById("logTarget").addEventListener("change", function (e) {
+  state.logTarget = e.target.value;
+  openLogStream();
+});
+
+document.getElementById("logStreamChips").addEventListener("click", function (e) {
+  var btn = e.target.closest("button[data-stream]");
+  if (!btn) return;
+  state.logStream = btn.dataset.stream;
+  document.querySelectorAll("#logStreamChips button").forEach(function (b) { b.classList.toggle("on", b === btn); });
+  openLogStream();
+});
+
+document.getElementById("logFollow").addEventListener("click", function (e) {
+  state.logFollow = !state.logFollow;
+  e.target.classList.toggle("on", state.logFollow);
+  if (state.logFollow) {
+    var box = document.getElementById("logLines");
+    box.scrollTop = box.scrollHeight;
+  }
+});
+
+document.getElementById("logPause").addEventListener("click", function (e) {
+  state.logPaused = !state.logPaused;
+  e.target.classList.toggle("on", state.logPaused);
+  e.target.textContent = state.logPaused ? "Resume" : "Pause";
+  if (state.logPaused) {
+    closeLogStream();
+    setLogStatus("paused");
+  } else {
+    openLogStream();
+  }
+});
+
+document.getElementById("logClear").addEventListener("click", function () {
+  document.getElementById("logLines").innerHTML = "";
 });
 
 document.getElementById("filters").addEventListener("click", function (e) {
@@ -300,12 +671,30 @@ document.getElementById("filters").addEventListener("click", function (e) {
 });
 
 document.getElementById("tasks").addEventListener("click", async function (e) {
+  var streamBtn = e.target.closest("button[data-stream-task]");
+  if (streamBtn) {
+    state.logTarget = streamBtn.dataset.streamTask;
+    state.logPaused = false;
+    document.getElementById("logPause").classList.remove("on");
+    document.getElementById("logPause").textContent = "Pause";
+    syncLogTargets();
+    switchTab("logs");
+    return;
+  }
+  var chip = e.target.closest("button[data-ns]");
+  if (chip) {
+    state.ns = chip.dataset.ns;
+    saveNs(state.ns);
+    renderTasks();
+    return;
+  }
   var row = e.target.closest("tr[data-task]");
   if (!row) return;
   var key = row.dataset.task;
   state.openTask = state.openTask === key ? null : key;
-  state.taskRuns = await get("/api/tasks/runs?limit=100" + (state.openTask ? "&name=" + encodeURIComponent(state.openTask) : ""));
+  await loadTaskRuns();
   renderTasks();
+  renderHistory();
 });
 
 document.getElementById("history").addEventListener("click", async function (e) {
@@ -315,8 +704,8 @@ document.getElementById("history").addEventListener("click", async function (e) 
     state.openStage = state.openStage === stage ? null : stage;
     state.stageLog = "";
     if (state.openStage) {
-      var res = await fetch("/api/workflows/runs/" + encodeURIComponent(state.openRun.run_id) +
-        "/logs/" + encodeURIComponent(state.openStage));
+      var res = await fetch(apiURL("/api/workflows/runs/" + encodeURIComponent(state.openRun.run_id) +
+        "/logs/" + encodeURIComponent(state.openStage)));
       state.stageLog = res.ok ? await res.text() : "(log unavailable)";
     }
     renderHistory();

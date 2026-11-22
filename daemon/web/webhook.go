@@ -29,6 +29,10 @@ type webhookRequest struct {
 // client, because curl, CI, and scripts all send a Content-Type and none
 // of them retries ten times a minute.
 func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
+	b, _, ok := s.resolveHost(w, r)
+	if !ok {
+		return
+	}
 	name := r.PathValue("workflow")
 
 	// Require JSON. This is content negotiation first, but it also means
@@ -63,7 +67,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	run, err := s.backend.TriggerWorkflow(name, runhistory.TriggerWebhook)
+	run, err := b.TriggerWorkflow(name, runhistory.TriggerWebhook)
 	switch {
 	case err == nil:
 	case errors.Is(err, wfengine.ErrRunInProgress):

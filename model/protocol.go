@@ -41,6 +41,20 @@ const (
 	CmdWorkflowRun      CommandType = "workflow_run"
 	CmdWorkflowDelete   CommandType = "workflow_delete"
 	CmdWorkflowStop     CommandType = "workflow_stop"
+
+	// Remote hub management (always executed on the local daemon).
+	CmdRemoteConnect    CommandType = "remote_connect"
+	CmdRemoteDisconnect CommandType = "remote_disconnect"
+	CmdRemoteList       CommandType = "remote_list"
+
+	// Remote-capable inspection and streaming commands used by the web
+	// dashboard and `pm2 logs -H <host>`.
+	CmdTaskRuns         CommandType = "task_runs"
+	CmdTaskLogs         CommandType = "task_logs"
+	CmdWorkflowRuns     CommandType = "workflow_runs"
+	CmdWorkflowRunInfo  CommandType = "workflow_run_info"
+	CmdWorkflowStageLog CommandType = "workflow_stage_log"
+	CmdLogSubscribe     CommandType = "log_subscribe"
 )
 
 // PM2Version is the version string both the CLI (`pm2 --version`)
@@ -50,11 +64,13 @@ const PM2Version = "1.0.0"
 
 // Request is a CLI → daemon message
 type Request struct {
-	Command  CommandType  `json:"command"`
-	Name     string       `json:"name,omitempty"` // process name or "all"
-	ID       int          `json:"id,omitempty"`
-	App      *AppStartReq `json:"app,omitempty"`
-	Workflow *WorkflowReq `json:"workflow,omitempty"`
+	Command  CommandType     `json:"command"`
+	Target   string          `json:"target,omitempty"` // "" or "local" = local daemon; hostname = remote peer
+	Name     string          `json:"name,omitempty"`   // process name or "all"
+	ID       int             `json:"id,omitempty"`
+	App      *AppStartReq    `json:"app,omitempty"`
+	Workflow *WorkflowReq    `json:"workflow,omitempty"`
+	Payload  json.RawMessage `json:"payload,omitempty"`
 }
 
 // AppStartReq carries the config for a new process. The static

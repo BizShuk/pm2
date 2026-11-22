@@ -38,6 +38,9 @@ func NewCLIClient(socketPath string) *CLIClient {
 // respawning. This preserves the existing UX contract documented at
 // `cmd/client_autostart.go`.
 func (c *CLIClient) Send(req model.Request) (*model.Response, error) {
+	if req.Target == "" {
+		req.Target = TargetHost()
+	}
 	resp, err := model.SendRequest(c.socketPath, req)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "daemon not running, starting it...")

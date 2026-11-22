@@ -16,7 +16,13 @@ import (
 // — an observer asking "what is declared" must never spawn a daemon in
 // order to answer.
 func ListWorkflows(socketPath string) ([]workflow.Status, error) {
-	response, err := SendRequest(socketPath, Request{Command: CmdWorkflowList})
+	return ListWorkflowsFor(socketPath, "")
+}
+
+// ListWorkflowsFor asks the daemon for the workflows of target
+// ("" or "local" for the local daemon, or a connected remote host name).
+func ListWorkflowsFor(socketPath, target string) ([]workflow.Status, error) {
+	response, err := SendRequest(socketPath, Request{Command: CmdWorkflowList, Target: target})
 	if err != nil {
 		return nil, err
 	}

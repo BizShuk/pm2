@@ -1,10 +1,21 @@
 package web
 
 import (
+	"errors"
 	"time"
 
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
+)
+
+var (
+	// ErrHostNotFound is returned by HostResolver.ResolveHost when the
+	// requested host is not registered.
+	ErrHostNotFound = errors.New("unknown host")
+
+	// ErrHostOffline is returned by HostResolver.ResolveHost when the
+	// requested remote host is currently disconnected.
+	ErrHostOffline = errors.New("host disconnected")
 )
 
 const (
@@ -35,10 +46,32 @@ const (
 // own; the daemon-side adapter converts.
 type Backend interface {
 	ListTasks() []process.ProcessInfo
+	TaskStatus(taskKey string) string
 	DaemonStatus() process.DaemonInfo
 	ListWorkflows() []WorkflowSummary
 	ActiveRuns() []RunSummary
 	TriggerWorkflow(name, trigger string) (RunSummary, error)
+	SubscribeLogs(tasks []string, stream string) LogSubscription
+}
+
+// LogChunk is one unbuffered log write (or tailed line) emitted over the
+// streaming API.
+type LogChunk struct {
+	Seq       uint64    `json:"seq,omitempty"`
+	Date      time.Time `json:"date"`
+	Task      string    `json:"task"`
+	Namespace string    `json:"namespace"`
+	Name      string    `json:"name"`
+	Status    string    `json:"status"`
+	Stream    string    `json:"stream"`
+	Log       string    `json:"log"`
+}
+
+// LogSubscription receives live LogChunk events from the daemon.
+type LogSubscription interface {
+	Chunks() <-chan LogChunk
+	TakeDropped() uint64
+	Close()
 }
 
 // HistoryReader is the read half of runhistory, declared as an interface
@@ -73,4 +106,37 @@ type RunSummary struct {
 	Stage     string    `json:"stage,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	Running   bool      `json:"running"`
+}
+
+// HostSummary describes one selectable PM2 daemon in the web UI (either
+// "local" or a configured remote peer).
+type HostSummary struct {
+	Name         string    `json:"name"`
+	Hostname     string    `json:"hostname,omitempty"`
+	Addr         string    `json:"addr,omitempty"`
+	Local        bool      `json:"local,omitempty"`
+	Connected    bool      `json:"connected"`
+	Version      string    `json:"version,omitempty"`
+	ProcessCount int       `json:"process_count"`
+	LastError    string    `json:"last_error,omitempty"`
+	ConnectedAt  time.Time `json:"connected_at,omitzero"`
+}
+
+// HostResolver is an optional extension implemented by Backends that can
+// switch between "local" and connected remote PM2 daemons.
+type HostResolver interface {
+	ListHosts() []HostSummary
+	ResolveHost(host string) (Backend, HistoryReader, error)
+}
+
+// TaskLogTailReader is an optional extension implemented by remote Backends
+// whose task log files live on another host rather than local disk.
+type TaskLogTailReader interface {
+	ReadTaskLogs(target, stream string, tail int) ([]LogChunk, error)
+}
+
+// StageLogReader is an optional extension implemented by remote HistoryReaders
+// whose workflow stage logs live on another host.
+type StageLogReader interface {
+	ReadStageLog(runID, stage string, tail int) ([]byte, error)
 }

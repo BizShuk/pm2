@@ -8,6 +8,7 @@ import "time"
 // today only the wire path is wired.
 type DaemonInfo struct {
 	PID          int       `json:"pid"`
+	Hostname     string    `json:"hostname,omitempty"`
 	StartedAt    time.Time `json:"started_at"`
 	Version      string    `json:"version"`
 	HomeDir      string    `json:"home_dir"`
@@ -19,4 +20,9 @@ type DaemonInfo struct {
 	// human — `pm2 daemon status` prints them.
 	WebAddr  string `json:"web_addr,omitempty"`
 	WebError string `json:"web_error,omitempty"`
+
+	// RemoteAddr is where the authenticated remote-control TCP socket is
+	// listening, and RemoteError why it is not.
+	RemoteAddr  string `json:"remote_addr,omitempty"`
+	RemoteError string `json:"remote_error,omitempty"`
 }

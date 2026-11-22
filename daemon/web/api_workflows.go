@@ -13,8 +13,12 @@ import (
 // defaultLogTail bounds how much of a stage log one request returns.
 const defaultLogTail = 500
 
-func (s *Server) handleWorkflows(w http.ResponseWriter, _ *http.Request) {
-	list := s.backend.ListWorkflows()
+func (s *Server) handleWorkflows(w http.ResponseWriter, r *http.Request) {
+	b, _, ok := s.resolveHost(w, r)
+	if !ok {
+		return
+	}
+	list := b.ListWorkflows()
 	if list == nil {
 		list = []WorkflowSummary{}
 	}
@@ -27,9 +31,13 @@ func (s *Server) handleWorkflows(w http.ResponseWriter, _ *http.Request) {
 // for a run happening right now; concatenating the two is what makes the
 // listing describe the present rather than the recent past.
 func (s *Server) handleWorkflowRuns(w http.ResponseWriter, r *http.Request) {
+	b, h, ok := s.resolveHost(w, r)
+	if !ok {
+		return
+	}
 	query := queryFrom(r)
 
-	records, err := s.history.RecentWorkflows(query)
+	records, err := h.RecentWorkflows(query)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "read workflow history: "+err.Error())
 		return
@@ -40,7 +48,7 @@ func (s *Server) handleWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		Running bool `json:"running"`
 	}
 	rows := make([]runRow, 0, len(records)+4)
-	for _, active := range s.backend.ActiveRuns() {
+	for _, active := range b.ActiveRuns() {
 		if query.Name != "" && active.Workflow != query.Name {
 			continue
 		}
@@ -61,8 +69,12 @@ func (s *Server) handleWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWorkflowRun(w http.ResponseWriter, r *http.Request) {
+	_, h, ok := s.resolveHost(w, r)
+	if !ok {
+		return
+	}
 	runID := r.PathValue("runID")
-	rec, ok, err := s.history.WorkflowRun(runID)
+	rec, ok, err := h.WorkflowRun(runID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "read workflow history: "+err.Error())
 		return
@@ -77,9 +89,25 @@ func (s *Server) handleWorkflowRun(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStageLog(w http.ResponseWriter, r *http.Request) {
+	_, h, ok := s.resolveHost(w, r)
+	if !ok {
+		return
+	}
 	runID, stage := r.PathValue("runID"), r.PathValue("stage")
 
-	rec, ok, err := s.history.WorkflowRun(runID)
+	if sr, isRemote := h.(StageLogReader); isRemote {
+		data, err := sr.ReadStageLog(runID, stage, logTailFrom(r))
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "stage log unavailable")
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+		return
+	}
+
+	rec, ok, err := h.WorkflowRun(runID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "read workflow history: "+err.Error())
 		return
@@ -104,7 +132,7 @@ func (s *Server) handleStageLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := readTail(s.history.StageLogPath(rec.Workflow, rec.RunID, stage), logTailFrom(r))
+	data, err := readTail(h.StageLogPath(rec.Workflow, rec.RunID, stage), logTailFrom(r))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "stage log unavailable")
 		return

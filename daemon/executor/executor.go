@@ -37,14 +37,27 @@ const stopTimeout = 5 * time.Second
 //     The caller's callback implementations take the registry lock
 //     internally (via ProcessRegistry.UpdateInfo) and never hold it
 //     across any blocking call.
+// LogPublisher receives unbuffered stdout/stderr writes from managed
+// processes in real time. Implementations must not block.
+type LogPublisher interface {
+	Publish(namespace, name, stream string, data []byte)
+}
+
 type Executor struct {
 	homeDir string
+	logPub  LogPublisher
 }
 
 // NewExecutor returns a ready-to-use Executor rooted at homeDir
 // (the daemon state directory used to resolve default log paths).
 func NewExecutor(homeDir string) *Executor {
 	return &Executor{homeDir: homeDir}
+}
+
+// SetLogPublisher attaches a live log publisher to the Executor. Must be
+// called before Start is invoked concurrently.
+func (e *Executor) SetLogPublisher(pub LogPublisher) {
+	e.logPub = pub
 }
 
 // HomeDir returns the daemon state directory passed to NewExecutor.
@@ -132,13 +145,23 @@ func (e *Executor) Start(req *model.AppStartReq, name string, onFileChanged func
 		base = os.Environ()
 	}
 
+	var stdoutW, stderrW io.WriteCloser = outF, errF
+	if e.logPub != nil {
+		ns := req.Namespace
+		if ns == "" {
+			ns = process.DefaultNamespace
+		}
+		stdoutW = &tapWriteCloser{dst: outF, pub: e.logPub, ns: ns, name: name, stream: string(logfile.StreamStdout)}
+		stderrW = &tapWriteCloser{dst: errF, pub: e.logPub, ns: ns, name: name, stream: string(logfile.StreamStderr)}
+	}
+
 	cmd := BuildCommand(req.Script, req.Args, base, req.Env, workDir)
-	cmd.Stdout = outF
-	cmd.Stderr = errF
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 
 	if err := cmd.Start(); err != nil {
-		outF.Close()
-		errF.Close()
+		_ = stdoutW.Close()
+		_ = stderrW.Close()
 		return nil, fmt.Errorf("start process: %w", err)
 	}
 
@@ -156,13 +179,33 @@ func (e *Executor) Start(req *model.AppStartReq, name string, onFileChanged func
 
 	return &StartResult{
 		Cmd:     cmd,
-		OutF:    outF,
-		ErrF:    errF,
+		OutF:    stdoutW,
+		ErrF:    stderrW,
 		Watcher: watcher,
 		LogFile: logFile,
 		ErrFile: errFile,
 		CWD:     workDir,
 	}, nil
+}
+
+type tapWriteCloser struct {
+	dst    io.WriteCloser
+	pub    LogPublisher
+	ns     string
+	name   string
+	stream string
+}
+
+func (w *tapWriteCloser) Write(p []byte) (int, error) {
+	n, err := w.dst.Write(p)
+	if n > 0 {
+		w.pub.Publish(w.ns, w.name, w.stream, p[:n])
+	}
+	return n, err
+}
+
+func (w *tapWriteCloser) Close() error {
+	return w.dst.Close()
 }
 
 func resolveWorkDir(req *model.AppStartReq) string {

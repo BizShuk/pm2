@@ -15,6 +15,8 @@ import (
 
 	"github.com/bizshuk/pm2/cron"
 	"github.com/bizshuk/pm2/daemon/executor"
+	"github.com/bizshuk/pm2/daemon/logstream"
+	"github.com/bizshuk/pm2/daemon/remote"
 	"github.com/bizshuk/pm2/daemon/wfengine"
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
@@ -66,6 +68,7 @@ type ManagedProcess struct {
 type ProcessManager struct {
 	reg       *ProcessRegistry
 	executor  *executor.Executor
+	logs      *logstream.Hub
 	nextID    int
 	homeDir   string
 	scheduler *cron.Scheduler
@@ -76,6 +79,8 @@ type ProcessManager struct {
 	// HTTP dashboard bound. Nil when no Server owns this manager, which
 	// is the shape every daemon unit test uses.
 	webStatus    *webState
+	remoteStatus *remoteState
+	remoteHub    *remote.Hub
 	startedAt    time.Time
 	RestartDelay time.Duration
 
@@ -99,12 +104,17 @@ type ProcessManager struct {
 // the caller's responsibility (typically via Server.Listen).
 func NewProcessManager(homeDir string) *ProcessManager {
 	history := runhistory.NewStore(homeDir)
+	logs := logstream.NewHub()
+	exec := executor.NewExecutor(homeDir)
+	exec.SetLogPublisher(logPublisherAdapter{hub: logs})
 	pm := &ProcessManager{
 		reg:          NewProcessRegistry(),
 		homeDir:      homeDir,
-		executor:     executor.NewExecutor(homeDir),
+		executor:     exec,
+		logs:         logs,
 		scheduler:    cron.New(),
 		history:      history,
+		remoteHub:    remote.NewHub(homeDir),
 		startedAt:    time.Now(),
 		RestartDelay: 30 * time.Second,
 	}
@@ -113,6 +123,14 @@ func NewProcessManager(homeDir string) *ProcessManager {
 	// registry reference of its own.
 	pm.workflows = wfengine.New(homeDir, pm, history)
 	return pm
+}
+
+type logPublisherAdapter struct {
+	hub *logstream.Hub
+}
+
+func (a logPublisherAdapter) Publish(namespace, name, stream string, data []byte) {
+	a.hub.Publish(namespace, name, logstream.Stream(stream), data)
 }
 
 // Lock / Unlock / RLock / RUnlock are escape-hatch delegates to the
@@ -378,6 +396,9 @@ func (pm *ProcessManager) Resurrect() error {
 //
 // Satisfies network.Manager (CmdKill).
 func (pm *ProcessManager) KillAll() {
+	if pm.remoteHub != nil {
+		pm.remoteHub.Close()
+	}
 	for _, mp := range pm.findProcesses("all") {
 		_ = pm.stopProcess(mp)
 	}
@@ -423,6 +444,7 @@ func (pm *ProcessManager) Ping() {
 func (pm *ProcessManager) Status() process.DaemonInfo {
 	info := process.DaemonInfo{
 		PID:          os.Getpid(),
+		Hostname:     localHostname(),
 		StartedAt:    pm.startedAt,
 		Version:      model.PM2Version,
 		HomeDir:      pm.homeDir,
@@ -432,6 +454,9 @@ func (pm *ProcessManager) Status() process.DaemonInfo {
 	// status is where that refusal becomes visible to a human.
 	if pm.webStatus != nil {
 		info.WebAddr, info.WebError = pm.webStatus.read()
+	}
+	if pm.remoteStatus != nil {
+		info.RemoteAddr, info.RemoteError = pm.remoteStatus.read()
 	}
 	return info
 }

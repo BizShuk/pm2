@@ -1,0 +1,14 @@
+{
+  "web_host": "0.0.0.0",
+  "web_port": 8502,
+  "remote_host": "0.0.0.0",
+  "remote_port": 8505,
+  "servers": [
+    {
+      "name": "liva",
+      "host": "liva.local",
+      "port": 8505,
+      "api_key": "PM2_API_KEY_LIVA"
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 package web
 
 import (
+	"cmp"
+	"slices"
 	"time"
 
 	"github.com/bizshuk/pm2/process"
@@ -72,33 +74,50 @@ func newTaskView(info process.ProcessInfo) taskView {
 	}
 }
 
+// newTaskViews returns the tasks grouped by namespace, then by ID.
+//
+// The daemon's registry is a map, so its snapshot arrives in a different
+// order on every call. Unsorted, the dashboard's rows reshuffled on every
+// 2 s poll, and the ETag changed even when nothing else had — the order
+// is part of the payload. Namespace first is the grouping the page draws
+// (the same chips pm2 monitor shows); ID within it is registration order,
+// which never changes for a live task.
 func newTaskViews(infos []process.ProcessInfo) []taskView {
 	out := make([]taskView, 0, len(infos))
 	for _, info := range infos {
 		out = append(out, newTaskView(info))
 	}
+	slices.SortFunc(out, func(a, b taskView) int {
+		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.ID, b.ID))
+	})
 	return out
 }
 
 // daemonView is the same discipline applied to DaemonInfo.
 type daemonView struct {
 	PID          int       `json:"pid"`
+	Hostname     string    `json:"hostname,omitempty"`
 	StartedAt    time.Time `json:"started_at,omitzero"`
 	Version      string    `json:"version"`
 	HomeDir      string    `json:"home_dir"`
 	ProcessCount int       `json:"process_count"`
 	WebAddr      string    `json:"web_addr,omitempty"`
 	WebError     string    `json:"web_error,omitempty"`
+	RemoteAddr   string    `json:"remote_addr,omitempty"`
+	RemoteError  string    `json:"remote_error,omitempty"`
 }
 
 func newDaemonView(info process.DaemonInfo) daemonView {
 	return daemonView{
 		PID:          info.PID,
+		Hostname:     info.Hostname,
 		StartedAt:    info.StartedAt,
 		Version:      info.Version,
 		HomeDir:      info.HomeDir,
 		ProcessCount: info.ProcessCount,
 		WebAddr:      info.WebAddr,
 		WebError:     info.WebError,
+		RemoteAddr:   info.RemoteAddr,
+		RemoteError:  info.RemoteError,
 	}
 }

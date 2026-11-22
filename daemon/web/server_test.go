@@ -6,7 +6,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +29,18 @@ type stubBackend struct {
 }
 
 func (b *stubBackend) ListTasks() []process.ProcessInfo { return b.tasks }
+func (b *stubBackend) TaskStatus(taskKey string) string {
+	for _, t := range b.tasks {
+		ns := t.Namespace
+		if ns == "" {
+			ns = process.DefaultNamespace
+		}
+		if ns+":"+t.Name == taskKey {
+			return string(t.Status)
+		}
+	}
+	return ""
+}
 func (b *stubBackend) DaemonStatus() process.DaemonInfo { return b.status }
 func (b *stubBackend) ListWorkflows() []WorkflowSummary { return b.workflows }
 func (b *stubBackend) ActiveRuns() []RunSummary         { return b.active }
@@ -37,6 +51,23 @@ func (b *stubBackend) TriggerWorkflow(name, trigger string) (RunSummary, error) 
 	}
 	return RunSummary{RunID: "20260828T030012-a1b2c3", Workflow: name, Trigger: trigger}, nil
 }
+
+func (b *stubBackend) SubscribeLogs(tasks []string, stream string) LogSubscription {
+	return newStubLogSub()
+}
+
+type stubLogSub struct {
+	ch        chan LogChunk
+	closeOnce sync.Once
+}
+
+func newStubLogSub() *stubLogSub {
+	return &stubLogSub{ch: make(chan LogChunk, 32)}
+}
+
+func (s *stubLogSub) Chunks() <-chan LogChunk { return s.ch }
+func (s *stubLogSub) TakeDropped() uint64     { return 0 }
+func (s *stubLogSub) Close()                  { s.closeOnce.Do(func() { close(s.ch) }) }
 
 type stubHistory struct {
 	tasks     []runhistory.TaskRecord
@@ -84,6 +115,30 @@ func do(t *testing.T, s *Server, method, path string, body string, headers map[s
 }
 
 // --- the one that matters most ---------------------------------------
+
+// TestTasksStableOrder: the registry snapshot is map-ordered, so without
+// sorting every poll reshuffled the dashboard's rows.
+func TestTasksStableOrder(t *testing.T) {
+	task := func(ns, name string, id int) process.ProcessInfo {
+		return process.ProcessInfo{AppConfig: process.AppConfig{Namespace: ns, Name: name}, ID: id}
+	}
+	backend := &stubBackend{tasks: []process.ProcessInfo{
+		task("web", "b", 4), task("api", "z", 3), task("web", "a", 2), task("api", "y", 1),
+	}}
+
+	var got []taskView
+	body := do(t, newTestServer(backend, nil), http.MethodGet, "/api/tasks", "", nil).Body.Bytes()
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	var order []int
+	for _, v := range got {
+		order = append(order, v.ID)
+	}
+	if want := []int{1, 3, 2, 4}; !slices.Equal(order, want) {
+		t.Errorf("order = %v, want %v (namespace, then id)", order, want)
+	}
+}
 
 // TestTaskViewOmitsEnv is the most important test in this package.
 //

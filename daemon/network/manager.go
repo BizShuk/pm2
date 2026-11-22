@@ -14,6 +14,7 @@ package network
 import (
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
+	"github.com/bizshuk/pm2/runhistory"
 	"github.com/bizshuk/pm2/workflow"
 )
 
@@ -83,4 +84,28 @@ type Manager interface {
 
 	// CmdWorkflowStop — cancel one run in flight by ID
 	StopWorkflowRun(runID string) error
+}
+
+// LogStream is the streaming log subscription contract consumed by
+// CmdLogSubscribe in Handle.
+type LogStream interface {
+	Chunks() <-chan model.LogChunk
+	TakeDropped() uint64
+	Close()
+}
+
+// RemoteCapable is an optional extension interface implemented by
+// *daemon.ProcessManager. Keeping it separate from Manager lets existing
+// network unit tests keep using minimal mock Managers.
+type RemoteCapable interface {
+	Forward(target string, req model.Request) (model.Response, error)
+	ConnectRemote(req model.RemoteConnectReq) (model.RemoteHostInfo, error)
+	DisconnectRemote(name string) error
+	ListRemotes() []model.RemoteHostInfo
+	RecentTasks(q model.HistoryQueryReq) ([]runhistory.TaskRecord, error)
+	TaskLogs(req model.TaskLogsReq) ([]model.LogChunk, error)
+	RecentWorkflows(q model.HistoryQueryReq) ([]runhistory.WorkflowRecord, error)
+	WorkflowRunInfo(id string) (runhistory.WorkflowRecord, bool, error)
+	WorkflowStageLog(req model.StageLogReq) (string, error)
+	SubscribeLogs(target string, req model.LogSubscribeReq) (LogStream, error)
 }

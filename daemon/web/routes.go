@@ -17,9 +17,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 
+	mux.HandleFunc("GET /api/hosts", s.handleHosts)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("GET /api/tasks", s.handleTasks)
 	mux.HandleFunc("GET /api/tasks/runs", s.handleTaskRuns)
+	mux.HandleFunc("GET /api/tasks/{target}/logs", s.handleTaskLogs)
+	mux.HandleFunc("GET /api/tasks/{target}/logs/stream", s.handleLogStream)
+	mux.HandleFunc("GET /api/logs/stream", s.handleLogStream)
 
 	mux.HandleFunc("GET /api/workflows", s.handleWorkflows)
 	mux.HandleFunc("GET /api/workflows/runs", s.handleWorkflowRuns)
