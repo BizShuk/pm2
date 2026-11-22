@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	sdkcmd "github.com/bizshuk/gosdk/cmd"
+	cfgcmd "github.com/bizshuk/gosdk/cmd/config"
 	sdkconfig "github.com/bizshuk/gosdk/config"
 	"github.com/bizshuk/pm2/model"
 )
@@ -19,6 +21,13 @@ func TestRootCmdRegistersConfigCmd(t *testing.T) {
 	}
 	if command != sdkcmd.ConfigCmd {
 		t.Fatalf("config command = %p, want gosdk ConfigCmd %p", command, sdkcmd.ConfigCmd)
+	}
+
+	got := cfgcmd.RegisteredDefaults()
+	for _, want := range []string{"settings.json", ".env"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("RegisteredDefaults() = %v, missing %q", got, want)
+		}
 	}
 }
 

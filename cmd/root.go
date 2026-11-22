@@ -11,6 +11,7 @@ import (
 	sdkconfig "github.com/bizshuk/gosdk/config"
 	"github.com/bizshuk/gosdk/metric"
 	cliruntime "github.com/bizshuk/pm2/cmd/runtime"
+	_ "github.com/bizshuk/pm2/config/example"
 	"github.com/spf13/cobra"
 )
 
