@@ -46,6 +46,7 @@ esac
 log_dir="${HOME}/.config/inf/logs"
 lock="${HOME}/.config/inf/npm-${repo}.lock"
 log="${log_dir}/npm-${repo}.log"
+tilde="~" # 變數取代: /bin/bash 3.2 會把 \~ 的反斜線一起印出來
 mkdir -p "$log_dir"
 
 (
@@ -57,7 +58,7 @@ mkdir -p "$log_dir"
 		"$notify" "$repo_dir" "$done_msg"
 	else
 		echo "=== FAILED ($?): pnpm run ${script} ==="
-		"$notify" "$repo_dir" "⚠️ pnpm run ${script} failed, log: ${log/#"$HOME"/\~}"
+		"$notify" "$repo_dir" "⚠️ pnpm run ${script} failed, log: ${log/#"$HOME"/$tilde}"
 	fi
 ) </dev/null >>"$log" 2>&1 &
 disown

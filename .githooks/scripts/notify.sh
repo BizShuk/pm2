@@ -13,7 +13,8 @@ dir="${1:?usage: notify.sh <repo-dir> <message>}"
 message="${2:?usage: notify.sh <repo-dir> <message>}"
 [[ "$(uname -s)" == "Darwin" ]] || exit 0
 
-title="$(basename "$dir") ${dir/#"$HOME"/\~}"
+tilde="~" # 變數取代: /bin/bash 3.2 會把 \~ 的反斜線一起印出來
+title="$(basename "$dir") ${dir/#"$HOME"/$tilde}"
 if command -v terminal-notifier >/dev/null 2>&1; then
 	terminal-notifier -title "$title" -message "$message" -group "inf" >/dev/null 2>&1
 else
