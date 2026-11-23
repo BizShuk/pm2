@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/bizshuk/gosdk/log" // initialize gosdk slog default handler
+	_ "github.com/bizshuk/gosdk/v2/log" // initialize gosdk slog default handler
 
 	"github.com/bizshuk/pm2/daemon/network"
 	"github.com/bizshuk/pm2/daemon/remote"

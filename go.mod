@@ -3,7 +3,7 @@ module github.com/bizshuk/pm2
 go 1.26.3
 
 require (
-	github.com/bizshuk/gosdk v1.8.5
+	github.com/bizshuk/gosdk/v2 v2.0.0
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/dop251/goja v0.0.0-20240610225006-393f6d42497b

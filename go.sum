@@ -1,7 +1,7 @@
 github.com/aymanbagabas/go-osc52/v2 v2.0.1 h1:HwpRHbFMcZLEVr42D4p7XBqjyuxQH5SMiErDT4WkJ2k=
 github.com/aymanbagabas/go-osc52/v2 v2.0.1/go.mod h1:uYgXzlJ7ZpABp8OJ+exZzJJhRNQ2ASbcXHWsFqH8hp8=
-github.com/bizshuk/gosdk v1.8.5 h1:fRp9MMTeTTK/G0p0L9hotIriUGYIPmLFeVuhfefwAhc=
-github.com/bizshuk/gosdk v1.8.5/go.mod h1:EqyGgu1mgQ2JGFglktrR+8oaDJZwAKz1ABk4mu4V2eM=
+github.com/bizshuk/gosdk/v2 v2.0.0 h1:giYliCuQsnIQSof+yvU7utVFXa/NOG1f1e2yJDeNRHc=
+github.com/bizshuk/gosdk/v2 v2.0.0/go.mod h1:T/yOsos95BI+VKhCfUCpHPheh2T39IThEy0F0Bkj46I=
 github.com/castai/promwrite v0.6.0 h1:QTalDPDAE07fjcPe6HpOU8oQIKI8lfBRibtNr7PpcrU=
 github.com/castai/promwrite v0.6.0/go.mod h1:33Jn4Bx9Q39/c6wKd3zxysxeDr7jcUDeOmlQSnYUohQ=
 github.com/cenkalti/backoff/v4 v4.3.0 h1:MyRJ/UdXutAwSAT+s3wNd7MfTIcy71VQueUuFK343L8=

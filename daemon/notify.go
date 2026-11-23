@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/bizshuk/gosdk/notify"
+	"github.com/bizshuk/gosdk/v2/notify"
 	"github.com/bizshuk/pm2/daemon/executor"
 	"github.com/bizshuk/pm2/daemon/remote"
 	"github.com/bizshuk/pm2/process"

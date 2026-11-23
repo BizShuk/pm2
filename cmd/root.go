@@ -7,9 +7,9 @@
 package cmd
 
 import (
-	sdkcmd "github.com/bizshuk/gosdk/cmd"
-	sdkconfig "github.com/bizshuk/gosdk/config"
-	"github.com/bizshuk/gosdk/metric"
+	sdkcmd "github.com/bizshuk/gosdk/v2/cmd"
+	sdkconfig "github.com/bizshuk/gosdk/v2/config"
+	"github.com/bizshuk/gosdk/v2/metric"
 	cliruntime "github.com/bizshuk/pm2/cmd/runtime"
 	_ "github.com/bizshuk/pm2/config/example"
 	"github.com/spf13/cobra"

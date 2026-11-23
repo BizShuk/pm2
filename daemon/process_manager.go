@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/bizshuk/gosdk/notify"
+	"github.com/bizshuk/gosdk/v2/notify"
 	"github.com/bizshuk/pm2/cron"
 	"github.com/bizshuk/pm2/daemon/executor"
 	"github.com/bizshuk/pm2/daemon/logstream"

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	sdkcmd "github.com/bizshuk/gosdk/cmd"
-	cfgcmd "github.com/bizshuk/gosdk/cmd/config"
-	sdkconfig "github.com/bizshuk/gosdk/config"
+	sdkcmd "github.com/bizshuk/gosdk/v2/cmd"
+	cfgcmd "github.com/bizshuk/gosdk/v2/cmd/config"
+	sdkconfig "github.com/bizshuk/gosdk/v2/config"
 	"github.com/bizshuk/pm2/model"
 )
 
