@@ -190,7 +190,7 @@ func (pm *ProcessManager) StartApp(req *model.AppStartReq) ([]process.ProcessInf
 		if ok {
 			if existing.Info.Script != req.Script {
 				return infos, fmt.Errorf(
-					"process %q already exists with script %q; use 'pm2 delete %s' first or use a different name",
+					"process %q already exists with script %q; use 'pm2 task delete %q' first or use a different name",
 					name, existing.Info.Script, name,
 				)
 			}

@@ -1,6 +1,11 @@
 package config
 
 import (
+	"archive/tar"
+	"compress/gzip"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -29,7 +34,7 @@ func TestIsRemoteRef(t *testing.T) {
 		{"https://github.com/bizshuk/pm2.git", true},
 
 		// Not remote refs
-		{"some/thing/else", false},           // too many slashes
+		{"some/thing/else", false}, // too many slashes
 		{"just-a-file.js", false},
 		{"", false},
 	}
@@ -81,5 +86,47 @@ func TestParseGitHubRef(t *testing.T) {
 		if repo != tc.wantRepo {
 			t.Errorf("parseGitHubRef(%q) repo = %q, want %q", tc.ref, repo, tc.wantRepo)
 		}
+	}
+}
+
+// TestResolveRemoteRefetchesEveryApply pins that a config cached by an
+// earlier apply is overwritten, not reused: re-applying a repo must pick up
+// what the repo says now.
+func TestResolveRemoteRefetchesEveryApply(t *testing.T) {
+	body := "module.exports = { apps: [{ name: 'v1', script: 'echo' }] }"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gz := gzip.NewWriter(w)
+		tw := tar.NewWriter(gz)
+		_ = tw.WriteHeader(&tar.Header{Name: "repo-HEAD/", Typeflag: tar.TypeDir, Mode: 0o755})
+		_ = tw.WriteHeader(&tar.Header{Name: "repo-HEAD/" + configFileName, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))})
+		_, _ = tw.Write([]byte(body))
+		_ = tw.Close()
+		_ = gz.Close()
+	}))
+	defer srv.Close()
+	orig := codeloadBase
+	codeloadBase = srv.URL
+	defer func() { codeloadBase = orig }()
+
+	cacheDir := t.TempDir()
+	first, err := ResolveRemote("owner/repo", cacheDir)
+	if err != nil {
+		t.Fatalf("first resolve: %v", err)
+	}
+
+	body = "module.exports = { apps: [{ name: 'v2', script: 'echo' }] }"
+	second, err := ResolveRemote("owner/repo", cacheDir)
+	if err != nil {
+		t.Fatalf("second resolve: %v", err)
+	}
+	if first != second {
+		t.Fatalf("path changed between applies: %q -> %q", first, second)
+	}
+	got, err := os.ReadFile(second)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(string(got), "'v2'") {
+		t.Fatalf("cached copy reused, got %q", got)
 	}
 }

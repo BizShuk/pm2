@@ -564,7 +564,7 @@ boundaries hold it in place:
   fails only when no declared app matched, so a wrong or stale file is still
   an error rather than a silent success.
 - It is mutually exclusive with `--all`, `--with`, and `--single`
-  (`validateDeleteFlags`): those flags select what to *start*, so pairing them
+  (`validateDeleteFlags`): those flags select what to _start_, so pairing them
   with a teardown verb has no coherent meaning.
 
 Like `pm2 task delete`, the sweep uses `model.SendRequest` directly rather than
@@ -633,7 +633,7 @@ exits 1 would otherwise be resurrected up to `MaxRestarts` times after a
 30 s delay — but the decisive reason is identity:
 
 > A `task:` stage runs an `AppConfig` whose registry key is
-> `namespace:name`, the key of a task that is *already registered*. Going
+> `namespace:name`, the key of a task that is _already registered_. Going
 > through `StartApp` means `LookupExistingForLaunch` hits, `stopProcess`
 > runs, and the workflow **kills and replaces the user's live service**,
 > then leaves its registry entry pointing at a child that vanishes. A
@@ -676,7 +676,7 @@ mere overlap nicety and will be "simplified" away.
 
 Single flight answers differently by trigger, deliberately: a **cron**
 fire records `skipped` and returns (identical to `triggerCron`'s overlap
-guard — a workflow that runs longer than its interval should run *late*,
+guard — a workflow that runs longer than its interval should run _late_,
 not be truncated and restarted from stage 1), while a **manual, webhook,
 or nested** trigger gets `ErrRunInProgress` with the live run ID, because
 someone is waiting for the answer. No queue: an in-memory one would
@@ -711,7 +711,7 @@ Five boundaries:
   degrades to a required line, since a reference may legitimately name a
   task registered from another file.
 - **The wizard refuses to write a document it knows `pm2 apply` will
-  reject.** `validateDocument` runs `workflow.ValidateAll` *before* the
+  reject.** `validateDocument` runs `workflow.ValidateAll` _before_ the
   preview, so a cycle or a nameless workflow fails with nothing written
   (regression test: `TestWriteEcosystemFileRejectsCycle`). A dangling
   task or workflow reference is only a warning, for the same reason the
@@ -743,12 +743,12 @@ with an invented stage would be a command nobody asked to run.
 
 `runhistory` keeps two append-only JSONL journals, one line per
 **finished** run, plus a line for a fire that produced no run at all
-(`cron_skip`, `launch_fail`). The invariant: *the journal records what
-finished, the daemon reports what is running.* A JSONL line cannot be
+(`cron_skip`, `launch_fail`). The invariant: _the journal records what
+finished, the daemon reports what is running._ A JSONL line cannot be
 updated, so recording at start would mean either a fold on every read or
 a file that is not really append-only.
 
-The stated cost: a run still *in flight* when the daemon dies is never
+The stated cost: a run still _in flight_ when the daemon dies is never
 indexed — a run the shutdown itself ended is, see `WaitForExits` below.
 Its stage logs still exist; only the index line is lost. That is also
 how "stateless" is implemented — no resume, and no record left claiming
@@ -768,7 +768,7 @@ to be running.
   returned — with the log rate-limited so a full disk cannot turn
   `daemon.log` into a copy of the journal it could not write.
 - The append is joinable. `executor.Watch` closes a process's `done`
-  channel *before* it calls `onProcessExit`, so `stopProcess` returns
+  channel _before_ it calls `onProcessExit`, so `stopProcess` returns
   while the record is still being written — and the registry already
   says `stopped` by then, because the status write precedes the append
   inside the same callback. `ProcessManager.exits` counts the watcher
@@ -795,8 +795,8 @@ point every managed process passes through on its way out — replaces it
 from the real exit code. Only a cron-triggered run may write that field;
 an ordinary process exiting must not overwrite a status belonging to the
 schedule. `UpdateCronOutcome` exists because `UpdateCronStatus` would
-also overwrite `LastCronAt`, reporting when the job *finished* as if it
-were when the schedule *fired*.
+also overwrite `LastCronAt`, reporting when the job _finished_ as if it
+were when the schedule _fired_.
 
 `cron_restart` is unaffected: it reboots a long-lived process, so there
 is no later exit to wait for and `ok` already means what it says.
@@ -824,7 +824,7 @@ meant to be opened from a phone or a second machine. It also overrides
 `plans/2026-07-23-pm2-event-stream.md` §1.4's "no built-in public HTTP"
 clause, and only that clause, and only as far as the LAN: there is still
 no OAuth, no TLS, no credential store, and no webhook registry (a
-workflow definition *is* its registration). The two planes stay
+workflow definition _is_ its registration). The two planes stay
 different in kind: the event socket is a push plane for programs, this
 is a pull plane for a person with a browser.
 
@@ -890,7 +890,14 @@ place in the tree that reads them.
 `config.Load()` resolves relative `script` paths relative to the config file's
 directory at parse time (in the CLI process). The same directory becomes the
 default `CWD`, so `ProcessInfo.CWD` is both the effective running folder and
-the value shown in `pm2 m`. The daemon always receives absolute paths.
+the value shown in `pm2 m`.
+
+A bare command (`script: "go"`) that is not a file in that directory is
+**kept as declared**, never resolved through the CLI's `$PATH`. The
+spawned `bash -c` finds it through the task's own `BaseEnv` PATH at
+launch. Resolving it at apply time made task identity depend on the
+applying shell: a second `pm2 apply` from a shell whose PATH found a
+different `go` hit "already exists with script" instead of replacing.
 
 ### RPC protocol
 
@@ -969,7 +976,7 @@ footer and `dashboard`'s panel can never disagree about the same machine.
 Boundaries:
 
 - `sysmon` never renders and never speaks RPC. It returns numbers; callers
-  format them, and the managed-task list is passed *in* (`BuildTasks`,
+  format them, and the managed-task list is passed _in_ (`BuildTasks`,
   `Observe`) rather than fetched.
 - Platform selection is `runtime.GOOS` at construction, not build tags — the
   same choice `hostmetrics` made — so every parser compiles and is unit
@@ -1016,7 +1023,7 @@ Per-platform sources:
 | Listening ports | `lsof -F` | `ss -lntpH`, falling back to `lsof` |
 
 `iostat` rather than `top` for CPU on darwin: `top -l 1` costs ~0.7 s of
-*system* time walking the process table, which is an absurd price for
+_system_ time walking the process table, which is an absurd price for
 measuring CPU, and its first sample is skewed by everything since boot.
 `iostat -c 2 -w 1` sleeps for its second, costs ~5 ms of CPU, reports a true
 one-second delta, and returns load average and disk throughput in the same
@@ -1051,7 +1058,7 @@ rather than a slideshow:
 One collection pass feeds every pane (`Collector.Observe`): the host panel,
 the task list and the detail pane must describe the same instant, and
 separate tickers would put a task's CPU from one second beside the machine's
-from another. The dashboard re-arms its tick *after* a collection completes
+from another. The dashboard re-arms its tick _after_ a collection completes
 rather than on a fixed period, because a darwin sample already blocks for a
 second.
 
@@ -1199,7 +1206,7 @@ Four boundaries:
   directory nobody could reach, and the browser existed to reclaim disk.
 - **Grouping is by filename stem, not by directory.** Every task writes
   `<task>.log` / `<task>.err` plus their `<task>.<YYYY-MM-DD>` archives into
-  one flat directory, so the stem is the task identity. Only a *trailing*
+  one flat directory, so the stem is the task identity. Only a _trailing_
   `YYYY-MM-DD` is a rotation date, which is what keeps a task legitimately
   named `api.v2` from being split into a task `api` with an archive.
 - **Only `tasks/logs` is scanned**, never `~/.config` at large. A `.log` file
@@ -1261,7 +1268,7 @@ two daemons came to share one state directory.
 "already running" rather than printing a start message for a child that
 the singleton guard immediately kills.
 
-Both units keep the daemon alive only when it dies *unsuccessfully* —
+Both units keep the daemon alive only when it dies _unsuccessfully_ —
 launchd `KeepAlive = {SuccessfulExit: false}`, systemd
 `Restart=on-failure` — with a 10 s throttle (`ThrottleInterval` /
 `RestartSec`). Unconditional restart (`KeepAlive = true`,
@@ -1363,8 +1370,8 @@ caller always picks an explicit verb.
 Workflow definitions live in their own dump, not in `dump.json`. Changing
 that file's shape would fire its "format incompatible — run `pm2 delete
 all`" message on every existing installation at upgrade; and a workflow
-definition is not process state, so it needs *loading* at boot to arm
-cron, never *replaying*.
+definition is not process state, so it needs _loading_ at boot to arm
+cron, never _replaying_.
 
 Workflow stage logs sit outside `tasks/logs`, so `logfile.ListTasks` —
 and therefore `pm2 logs monitor` — never offers them for deletion, and
@@ -1462,7 +1469,7 @@ supervises, and `pm2 logs monitor` offers only the latter for deletion.
 - Log file paths are resolved once at launch time and stored in `ProcessInfo`.
   Do not re-derive them from name at read time.
 - `logfile.Writer` is the sole owner of managed stdout/stderr formatting and
-  daily rotation. Each logical line starts with `[YYYY-MM-DD HH:MM:SS] `.
+  daily rotation. Each logical line starts with `[YYYY-MM-DD HH:MM:SS]`.
   Raw newline and other ASCII control bytes, backslash, and double quote are
   stored as visible Go-style escapes; only the Writer emits the physical
   newline that delimits a record. Printable UTF-8 bytes remain unchanged.

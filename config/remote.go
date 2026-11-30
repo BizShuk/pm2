@@ -25,6 +25,10 @@ var githubRepoRE = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?
 // configFileName is the ecosystem config filename to look for at the repo root.
 const configFileName = "ecosystem.config.js"
 
+// codeloadBase is the tarball host. A var only so tests can point it at an
+// httptest server.
+var codeloadBase = "https://codeload.github.com"
+
 // IsRemoteRef returns true if path looks like a remote reference
 // (GitHub owner/repo shorthand or HTTPS URL) rather than a local file.
 func IsRemoteRef(path string) bool {
@@ -39,8 +43,11 @@ func IsRemoteRef(path string) bool {
 }
 
 // ResolveRemote resolves a remote GitHub reference to a local ecosystem
-// config file path. It first checks the cache directory; a cached file is
-// reused as-is. Otherwise it downloads the repo tarball from codeload.
+// config file path. Every call downloads the repo tarball from codeload and
+// overwrites the copy under cacheDir: `pm2 apply owner/repo` means "apply
+// what the repo says now", so a copy from an earlier apply is never reused.
+// The cache directory only gives the file a stable path, which is part of
+// each task's launch identity (ConfigFile).
 //
 // remoteRef is either:
 //   - owner/repo  (e.g. "bizshuk/pm2")
@@ -52,18 +59,11 @@ func ResolveRemote(remoteRef, cacheDir string) (string, error) {
 	}
 
 	repoCacheDir := filepath.Join(cacheDir, owner, repo)
-
-	// If a cached config already exists, use it.
-	cached := filepath.Join(repoCacheDir, configFileName)
-	if st, err := os.Stat(cached); err == nil && st.Size() > 0 {
-		return cached, nil
-	}
-
 	if err := os.MkdirAll(repoCacheDir, 0o755); err != nil {
 		return "", fmt.Errorf("create cache dir: %w", err)
 	}
 
-	archiveURL := fmt.Sprintf("https://codeload.github.com/%s/%s/tar.gz/HEAD", owner, repo)
+	archiveURL := fmt.Sprintf("%s/%s/%s/tar.gz/HEAD", codeloadBase, owner, repo)
 
 	for attempt := 1; attempt <= 5; attempt++ {
 		found, err := downloadAndExtractConfig(archiveURL, repoCacheDir)

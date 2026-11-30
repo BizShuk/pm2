@@ -2,7 +2,6 @@ package config
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -47,17 +46,11 @@ func TestResolveScriptPath(t *testing.T) {
 		t.Errorf("Expected %q, got %q", expectedAbs2, res)
 	}
 
-	// Test 4: Bare filename that does not exist in baseDir but exists in PATH should be resolved to absolute path
-	cmdName := "sh"
-	expectedPath, err := exec.LookPath(cmdName)
-	if err == nil {
-		if abs, err := filepath.Abs(expectedPath); err == nil {
-			expectedPath = abs
-		}
-		res = process.ResolveScriptPath(tempDir, cmdName)
-		if res != expectedPath {
-			t.Errorf("Expected %q, got %q", expectedPath, res)
-		}
+	// Test 4: Bare command found only in PATH stays as declared, so task
+	// identity does not depend on which binary the applying shell finds.
+	res = process.ResolveScriptPath(tempDir, "sh")
+	if res != "sh" {
+		t.Errorf("Expected %q, got %q", "sh", res)
 	}
 
 	// Test 5: Bare filename that does not exist in baseDir nor in PATH should be left as-is
