@@ -32,32 +32,15 @@ func TestResolveScriptPath(t *testing.T) {
 		t.Errorf("Expected %q, got %q", expectedAbs, res)
 	}
 
-	// Test 3: Bare filename that exists in baseDir should be resolved
-	scriptName := "run.sh"
-	f, err := os.Create(filepath.Join(tempDir, scriptName))
-	if err != nil {
+	// Every non-"./" script is kept as declared, even when a file of
+	// that name exists in baseDir: bash resolves it at launch.
+	if err := os.WriteFile(filepath.Join(tempDir, "run.sh"), nil, 0o755); err != nil {
 		t.Fatalf("failed to create dummy script: %v", err)
 	}
-	f.Close()
-
-	expectedAbs2 := filepath.Join(tempDir, scriptName)
-	res = process.ResolveScriptPath(tempDir, scriptName)
-	if res != expectedAbs2 {
-		t.Errorf("Expected %q, got %q", expectedAbs2, res)
-	}
-
-	// Test 4: Bare command found only in PATH stays as declared, so task
-	// identity does not depend on which binary the applying shell finds.
-	res = process.ResolveScriptPath(tempDir, "sh")
-	if res != "sh" {
-		t.Errorf("Expected %q, got %q", "sh", res)
-	}
-
-	// Test 5: Bare filename that does not exist in baseDir nor in PATH should be left as-is
-	nonExistentCmd := "nonexistentcommand12345"
-	res = process.ResolveScriptPath(tempDir, nonExistentCmd)
-	if res != nonExistentCmd {
-		t.Errorf("Expected %q, got %q", nonExistentCmd, res)
+	for _, s := range []string{"run.sh", "bin/run.sh", "~/bin/run.sh", "go", "nonexistentcommand12345"} {
+		if res := process.ResolveScriptPath(tempDir, s); res != s {
+			t.Errorf("%q: expected unchanged, got %q", s, res)
+		}
 	}
 }
 

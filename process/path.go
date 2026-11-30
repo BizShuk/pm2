@@ -1,7 +1,6 @@
 package process
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -14,24 +13,17 @@ func NormalizeName(name string) string {
 	return strings.ToLower(strings.ReplaceAll(name, " ", "-"))
 }
 
-// ResolveScriptPath resolves a possibly-relative script path against
-// baseDir. Absolute paths pass through unchanged. A bare command that is
-// not a file in baseDir (e.g. "go") is kept exactly as declared: the
-// spawned `bash -c` resolves it through the task's own PATH at launch,
-// so the stored script — and therefore task identity — never depends on
-// which binary the applying shell's PATH happened to find first. Lives
-// in the process package so the AppConfig normalizer can call it
-// without creating an import cycle.
+// ResolveScriptPath resolves only a "./"-prefixed script against baseDir
+// (the ecosystem file's directory). Everything else — an absolute path,
+// "~/...", a bare command such as "go", or "bin/x" — is kept exactly as
+// declared and left to the spawned `bash -c`, which expands "~" and looks
+// bare commands up through the task's own PATH at launch. The stored
+// script, and therefore task identity, never depends on the applying
+// shell. Lives in the process package so the AppConfig normalizer can
+// call it without creating an import cycle.
 func ResolveScriptPath(baseDir, script string) string {
-	if script == "" || filepath.IsAbs(script) {
-		return script
-	}
-	if filepath.Base(script) != script || strings.Contains(script, "/") || strings.Contains(script, string(filepath.Separator)) {
+	if strings.HasPrefix(script, "./") {
 		return filepath.Join(baseDir, script)
-	}
-	targetPath := filepath.Join(baseDir, script)
-	if _, err := os.Stat(targetPath); err == nil {
-		return targetPath
 	}
 	return script
 }

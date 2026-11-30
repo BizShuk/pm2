@@ -887,17 +887,18 @@ place in the tree that reads them.
 
 ### Relative path resolution
 
-`config.Load()` resolves relative `script` paths relative to the config file's
-directory at parse time (in the CLI process). The same directory becomes the
-default `CWD`, so `ProcessInfo.CWD` is both the effective running folder and
-the value shown in `pm2 m`.
+`config.Load()` resolves only a `./`-prefixed `script` against the config
+file's directory at parse time (in the CLI process). The same directory
+becomes the default `CWD`, so `ProcessInfo.CWD` is both the effective
+running folder and the value shown in `pm2 m`.
 
-A bare command (`script: "go"`) that is not a file in that directory is
-**kept as declared**, never resolved through the CLI's `$PATH`. The
-spawned `bash -c` finds it through the task's own `BaseEnv` PATH at
-launch. Resolving it at apply time made task identity depend on the
-applying shell: a second `pm2 apply` from a shell whose PATH found a
-different `go` hit "already exists with script" instead of replacing.
+Every other script — `/abs/path`, `~/bin/x`, a bare command (`go`), even
+`bin/x` or a bare name that happens to exist beside the config — is
+**kept as declared** and left to the spawned `bash -c`, which expands `~`
+and finds bare commands through the task's own `BaseEnv` PATH at launch.
+Resolving at apply time made task identity depend on the applying shell:
+a second `pm2 apply` from a shell whose PATH found a different `go` hit
+"already exists with script" instead of replacing.
 
 ### RPC protocol
 
