@@ -36,10 +36,10 @@ func loadExisting(path string) (Ecosystem, error) {
 }
 
 // mergeDocuments keeps every existing declaration and appends the new
-// ones that do not collide. Identity is the app name for an app and the
-// "<namespace>:<name>" key for a workflow — the same identities the
-// daemon registers under, so a merge that looks clean here cannot
-// produce a file the daemon rejects as a duplicate.
+// ones that do not collide. Identity is the name for a script task and
+// the "<namespace>:<name>" key for a task with subtasks — the same
+// identities the daemon registers under, so a merge that looks clean
+// here cannot produce a file the daemon rejects as a duplicate.
 func mergeDocuments(existing, incoming Ecosystem) (Ecosystem, mergeCounts) {
 	var (
 		merged Ecosystem

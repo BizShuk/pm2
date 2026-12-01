@@ -1,41 +1,44 @@
-// Package wfengine executes workflows: it holds the registered
-// definitions, arms their schedules, and runs their stages in order.
+// Package wfengine runs the tasks that have subtasks: it holds their
+// definitions, arms their schedules, and runs each one's subtask tree by
+// its dependencies.
 //
-// # Stages bypass the supervised path
+// # Subtasks bypass the supervised path
 //
-// A stage is spawned with executor.BuildCommand and waited on directly,
-// never through executor.Start and the process registry. Restart policy
-// is part of the reason — a stage that legitimately exits 1 would
-// otherwise be resurrected up to MaxRestarts times — but the decisive
-// reason is identity. A `task:` stage runs an AppConfig whose registry
-// key is the key of a task that is already registered, so going through
-// StartApp would stop and replace the user's live long-running service
-// and then point its registry entry at a short-lived child. A stage is
-// an execution, not a registration.
+// A subtask is spawned with executor.BuildCommand and waited on
+// directly, never through executor.Start and the process registry. A
+// subtask is a one-shot execution: exit 0 is success and anything else
+// is a failure its dependents decide about, so the crash-restart loop a
+// supervised task gets would turn every legitimate failure into
+// MaxRestarts retries. Only a top-level task without subtasks is ever
+// supervised.
+//
+// # One run, one ID, one flat list
+//
+// The engine executes Config.Flatten(): the script subtasks of the whole
+// tree, each with explicit full-name dependencies. Every subtask of a
+// run shares the run's ID, journals its own line when it finishes, and
+// is addressed by its full name ("ci:build/test/unit"). A run is done
+// when nothing is running and nothing pending can start; it is a
+// success only when every subtask is.
 //
 // # Cycle guards
 //
-// Four layers stop a workflow from calling itself forever:
+// Subtasks are declared inline, so the tree cannot loop and a subtask
+// cannot reference anything outside its siblings. Three guards remain:
 //
-//   - workflow.CheckAcyclic rejects every declared cycle at registration.
-//   - The ancestry chain on a run rejects a nested call to a workflow
-//     already on the path, with a much better error message.
-//   - The chain also leaves the daemon: every stage process inherits it
-//     as workflow.ChainEnv, and `pm2 workflow run` / restart / retry
-//     send it back, so a stage script re-triggering a workflow it
-//     descends from is refused by workflow.CheckChain. It is the only
+//   - The sibling dependency graph is checked acyclic at validation.
+//   - Every subtask process inherits its run's ancestry as
+//     workflow.ChainEnv, and `pm2 task restart` sends it back, so a
+//     subtask script restarting its own task, or a task that restarts
+//     this one back, is refused by workflow.CheckChain. It is the only
 //     guard for a fire-and-forget loop, whose runs never overlap.
-//   - Per-workflow single flight rejects a second run of a workflow that
-//     is already running.
-//
-// The webhook carries no chain, so for a loop through it single flight
-// is the guard that holds. Do not simplify single flight away as
-// "merely an overlap nicety"; on a public, unauthenticated webhook it is
-// also the only thing bounding how much work a remote caller can start.
+//   - Per-task single flight rejects a second run of a task that is
+//     already running.
 //
 // # Imports
 //
-// This package never imports daemon. Everything it needs from the
-// process registry arrives through the TaskLookup interface, mirroring
-// how daemon/network depends only on network.Manager.
+// This package never imports daemon. The one thing it needs from the
+// process registry — whether a key is already taken by a script task —
+// arrives through the TaskKeys interface, mirroring how daemon/network
+// depends only on network.Manager.
 package wfengine

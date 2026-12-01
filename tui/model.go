@@ -259,8 +259,8 @@ func (m Model) logTarget() string {
 	if !ok {
 		return ""
 	}
-	if m.stageFocus && m.stageSelected < len(wf.Stages) {
-		return wf.StageLogs[wf.Stages[m.stageSelected].Name]
+	if subs := wf.Subtasks(); m.stageFocus && m.stageSelected < len(subs) {
+		return wf.StageLogs[subs[m.stageSelected].Name]
 	}
 	return wf.LogFile
 }
@@ -331,7 +331,7 @@ func namespaceOf(ns string) string {
 func (m *Model) clampStage() {
 	n := 0
 	if wf, ok := m.selectedFlow(); ok {
-		n = len(wf.Stages)
+		n = len(wf.Subtasks())
 	}
 	if n == 0 {
 		m.stageFocus, m.stageSelected = false, 0

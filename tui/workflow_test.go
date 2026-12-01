@@ -126,9 +126,8 @@ func TestStageLayerShowsTheStageLog(t *testing.T) {
 	}
 }
 
-// TestWorkflowTabKeysAddressTheWorkflow pins the workflow tab's verbs:
-// every one targets the selected workflow by key through a workflow
-// RPC — never a task command, which would address a process.
+// TestWorkflowTabKeysAddressTheWorkflow: every key on a task-with-
+// subtasks row is the ordinary task verb, addressed to the task by key.
 func TestWorkflowTabKeysAddressTheWorkflow(t *testing.T) {
 	wf := workflow.Status{Config: workflow.Config{Namespace: "ci", Name: "nightly"}}
 	paused := wf
@@ -138,45 +137,43 @@ func TestWorkflowTabKeysAddressTheWorkflow(t *testing.T) {
 		wf   workflow.Status
 		want model.CommandType
 	}{
-		{"r", wf, model.CmdWorkflowRestart},
-		{"t", wf, model.CmdWorkflowRetry},
-		{"p", wf, model.CmdWorkflowPause},
-		{"p", paused, model.CmdWorkflowResume},
-		{"d", wf, model.CmdWorkflowDelete},
+		{"r", wf, model.CmdRestart},
+		{"p", wf, model.CmdPause},
+		{"p", paused, model.CmdResume},
+		{"d", wf, model.CmdDelete},
 	}
 	for _, tt := range tests {
 		req, ok := workflowAction(tt.key, tt.wf, "")
-		if !ok || req.Command != tt.want || req.Workflow == nil || req.Workflow.Ref != "ci:nightly" {
+		if !ok || req.Command != tt.want || req.Name != "ci:nightly" {
 			t.Errorf("key %q (paused=%v): got %+v ok=%v, want %s on ci:nightly", tt.key, tt.wf.Paused, req, ok, tt.want)
 		}
 	}
-	if _, ok := workflowAction("s", wf, ""); ok {
-		t.Error("an unbound key must send nothing")
+	for _, key := range []string{"s", "t"} {
+		if _, ok := workflowAction(key, wf, ""); ok {
+			t.Errorf("key %q must send nothing: there is no retry", key)
+		}
 	}
 }
 
-// TestStageLayerKeysAddressTheStage: inside the stage layer, r and p
-// name the stage, p toggles on the stage's own paused flag, retry stays
-// run-wide, and delete does nothing — a stage lives in the file.
+// TestStageLayerKeysAddressTheStage: inside the subtask layer, r and p
+// name the subtask by full name, p toggles on the subtask's own paused
+// flag, and delete does nothing — a subtask lives in its task.
 func TestStageLayerKeysAddressTheStage(t *testing.T) {
 	wf := workflow.Status{Config: workflow.Config{Namespace: "ci", Name: "nightly", Paused: true,
-		Stages: []workflow.Stage{{Name: "build"}, {Name: "ship", Paused: true}}}}
+		Stages: []workflow.Stage{{Name: "build"}, {Name: "g", Subtasks: []workflow.Stage{{Name: "ship", Paused: true}}}}}}
 
 	req, ok := workflowAction("r", wf, "build")
-	if !ok || req.Command != model.CmdWorkflowRestart || req.Workflow.Stage != "build" {
+	if !ok || req.Command != model.CmdRestart || req.Name != "ci:nightly/build" {
 		t.Errorf("r: got %+v", req)
 	}
-	if req, _ := workflowAction("p", wf, "build"); req.Command != model.CmdWorkflowPause || req.Workflow.Stage != "build" {
-		t.Errorf("p on an active stage of a paused workflow must pause the stage, got %+v", req)
+	if req, _ := workflowAction("p", wf, "build"); req.Command != model.CmdPause || req.Name != "ci:nightly/build" {
+		t.Errorf("p on an active subtask of a paused task must pause the subtask, got %+v", req)
 	}
-	if req, _ := workflowAction("p", wf, "ship"); req.Command != model.CmdWorkflowResume {
-		t.Errorf("p on a paused stage must resume it, got %s", req.Command)
-	}
-	if req, _ := workflowAction("t", wf, "build"); req.Command != model.CmdWorkflowRetry || req.Workflow.Stage != "" {
-		t.Errorf("t must stay run-wide, got %+v", req)
+	if req, _ := workflowAction("p", wf, "g/ship"); req.Command != model.CmdResume || req.Name != "ci:nightly/g/ship" {
+		t.Errorf("p on a paused nested subtask must resume it by full name, got %+v", req)
 	}
 	if _, ok := workflowAction("d", wf, "build"); ok {
-		t.Error("d must do nothing in the stage layer")
+		t.Error("d must do nothing in the subtask layer")
 	}
 }
 
@@ -230,7 +227,7 @@ func TestWorkflowRowRendersInTheNamespace(t *testing.T) {
 	m.width, m.height = 120, 40
 
 	out := m.View()
-	for _, want := range []string{"TASKS", "build", "deploy", "never run", "WORKFLOW — BUILD", "STAGES", "compile"} {
+	for _, want := range []string{"TASKS", "build", "deploy", "never run", "TASK — BUILD", "SUBTASKS", "compile"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("rendered monitor missing %q:\n%s", want, out)
 		}

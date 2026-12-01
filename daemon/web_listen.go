@@ -63,11 +63,10 @@ func (s *Server) startWeb() {
 	s.web.set(srv.Addr(), "")
 
 	// The exposure has to be visible to whoever reads the daemon's log,
-	// not only to whoever reads the source. This endpoint accepts a
-	// webhook that runs shell commands.
+	// not only to whoever reads the source.
 	slog.Warn("web server listening WITHOUT AUTHENTICATION",
 		"addr", srv.Addr(), "url", srv.URL(),
-		"note", "anyone on the local network can trigger a workflow, which runs shell commands on this machine")
+		"note", "anyone on the local network can read every task's configuration, history, and logs")
 
 	go func() {
 		if err := srv.Serve(); err != nil {

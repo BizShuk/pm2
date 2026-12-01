@@ -63,7 +63,6 @@ func WriteEcosystemFile(ctx WizardContext, doc Ecosystem, opts WriteOptions) err
 		data,
 		summary,
 	)
-	warnDanglingRefs(ctx.ErrOut, toWrite)
 
 	if !ctx.YesAll {
 		ok, err := promptYesNo(
@@ -100,7 +99,7 @@ func renderEcosystem(doc Ecosystem, format string) ([]byte, error) {
 func writeSummary(exists, force bool, collected, merged Ecosystem, counts mergeCounts) string {
 	apps := fmt.Sprintf("%d app(s)", len(merged.Apps))
 	if len(merged.Workflows) > 0 {
-		apps += fmt.Sprintf(" + %d workflow(s)", len(merged.Workflows))
+		apps += fmt.Sprintf(" + %d task(s) with subtasks", len(merged.Workflows))
 	}
 
 	switch {
@@ -119,7 +118,7 @@ func writeSummary(exists, force bool, collected, merged Ecosystem, counts mergeC
 			existingWorkflows := len(merged.Workflows) -
 				len(collected.Workflows) + counts.workflowsSkipped
 			summary += fmt.Sprintf(
-				"; merged %d existing + %d new = %d workflow(s) (skipped %d duplicate key(s))",
+				"; merged %d existing + %d new = %d task(s) with subtasks (skipped %d duplicate key(s))",
 				existingWorkflows,
 				len(collected.Workflows)-counts.workflowsSkipped,
 				len(merged.Workflows),

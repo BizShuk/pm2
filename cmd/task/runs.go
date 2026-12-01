@@ -1,4 +1,4 @@
-package workflow
+package task
 
 import (
 	"fmt"
@@ -11,15 +11,15 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// RunsCmd lists past workflow runs.
+// RunsCmd lists past runs of tasks with subtasks.
 //
 // It reads the journal directly and never opens the socket: history is a
-// file, so it stays readable with the daemon down and outlives the
-// workflow that produced it. This is the same split `pm2 logs` and
+// file, so it stays readable with the daemon down and outlives the task
+// that produced it. This is the same split `pm2 logs` and
 // `pm2 logs monitor` already draw.
 var RunsCmd = &cobra.Command{
 	Use:   "runs [namespace:name|name]",
-	Short: "List past workflow runs (reads the journal; no daemon needed)",
+	Short: "List past runs of tasks with subtasks (reads the journal; no daemon needed)",
 	Args:  cobra.MaximumNArgs(1),
 	RunE:  runRuns,
 }
@@ -46,7 +46,7 @@ func runRuns(cmd *cobra.Command, args []string) error {
 
 	records, err := cliruntime.RunHistoryStore().RecentWorkflows(query)
 	if err != nil {
-		return fmt.Errorf("read workflow history: %w", err)
+		return fmt.Errorf("read run history: %w", err)
 	}
 	renderRuns(cmd.OutOrStdout(), records)
 	return nil
@@ -54,12 +54,12 @@ func runRuns(cmd *cobra.Command, args []string) error {
 
 func renderRuns(out io.Writer, records []runhistory.WorkflowRecord) {
 	if len(records) == 0 {
-		fmt.Fprintln(out, "No workflow runs recorded yet.")
+		fmt.Fprintln(out, "No runs recorded yet.")
 		return
 	}
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "RUN ID\tWORKFLOW\tTRIGGER\tSTATUS\tDURATION\tFINISHED")
+	fmt.Fprintln(w, "RUN ID\tTASK\tTRIGGER\tSTATUS\tDURATION\tFINISHED")
 	for _, rec := range records {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			rec.RunID, rec.Workflow, rec.Trigger, statusLabel(rec.Status),
@@ -73,4 +73,12 @@ func humanMS(ms int64) string {
 		return "—"
 	}
 	return (time.Duration(ms) * time.Millisecond).Round(time.Millisecond).String()
+}
+
+// statusLabel keeps CLI wording aligned with the journal's own values.
+func statusLabel(s runhistory.Status) string {
+	if s == "" {
+		return "—"
+	}
+	return string(s)
 }

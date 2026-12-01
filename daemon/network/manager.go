@@ -35,11 +35,17 @@ type Manager interface {
 	// CmdStart
 	StartApp(req *model.AppStartReq) ([]process.ProcessInfo, error)
 
+	// The task verbs take any task target: a script task, a task with
+	// subtasks, a subtask by full name ("ns:task/sub"), a namespace, or
+	// "all" (every task of both kinds).
+
 	// CmdStop
 	StopByName(name string) error
 
-	// CmdRestart
-	RestartByName(name string) error
+	// CmdRestart — returns the new run when the target is exactly one
+	// task with subtasks (or a subtask of one); with wait, once it has
+	// finished. chain is the ancestry a subtask process sent.
+	RestartTask(name string, wait bool, chain []string) (*workflow.Run, error)
 
 	// CmdPause / CmdResume
 	PauseByName(name string) error
@@ -66,48 +72,16 @@ type Manager interface {
 	// started_at, version, home_dir, process_count)
 	Status() process.DaemonInfo
 
-	// CmdWorkflowRegister — upsert workflow definitions. Returns the
-	// keys registered plus non-fatal warnings (a stage referencing a
-	// workflow not registered yet, a cron expression the scheduler
-	// rejected). A declared cycle is an error and rejects the batch.
-	// applyPaused takes each config's Paused as sent instead of keeping
-	// the registered workflow's (apply --follow-optional).
+	// CmdWorkflowRegister — upsert tasks with subtasks. Returns the
+	// keys registered plus non-fatal warnings (a cron expression the
+	// scheduler rejected). An invalid definition, or a key a script task
+	// holds, is an error and rejects the batch. applyPaused takes each
+	// config's Paused as sent instead of keeping the registered task's
+	// (apply --follow-optional).
 	RegisterWorkflows(cfgs []workflow.Config, applyPaused bool) ([]string, []string, error)
 
-	// CmdWorkflowList — declared workflows plus their latest outcome
+	// CmdWorkflowList — tasks with subtasks plus their latest outcome
 	ListWorkflows() []workflow.Status
-
-	// CmdWorkflowRun — trigger one run. wait blocks until terminal.
-	// chain is WorkflowReq.Chain on every run-starting verb: the
-	// ancestry of the stage that asked, refused when it would loop.
-	RunWorkflow(ref, trigger string, wait bool, chain []string) (workflow.Run, error)
-
-	// CmdWorkflowDelete — unregister and disarm. Does not cancel a run
-	// in flight (that is CmdWorkflowStop) and does not touch history.
-	DeleteWorkflow(ref string) error
-
-	// CmdWorkflowStop — cancel one run in flight by ID
-	StopWorkflowRun(runID string) error
-
-	// CmdWorkflowRestart — stop the run in flight, if any, and run the
-	// whole workflow again.
-	RestartWorkflow(ref string, wait bool, chain []string) (workflow.Run, error)
-
-	// CmdWorkflowRetry — run again only the stages the previous run did
-	// not finish successfully.
-	RetryWorkflow(ref string, wait bool, chain []string) (workflow.Run, error)
-
-	// CmdWorkflowPause / CmdWorkflowResume — disarm / re-arm the cron
-	// schedule; pause also stops the run in flight.
-	PauseWorkflow(ref string) error
-	ResumeWorkflow(ref string) error
-
-	// The stage layer of the same three verbs (WorkflowReq.Stage set):
-	// restart re-runs the stage and its downstream; pause/resume keep
-	// the stage from starting in future runs.
-	RestartStage(ref, stage string, wait bool, chain []string) (workflow.Run, error)
-	PauseStage(ref, stage string) error
-	ResumeStage(ref, stage string) error
 }
 
 // LogStream is the streaming log subscription contract consumed by

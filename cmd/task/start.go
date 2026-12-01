@@ -100,15 +100,14 @@ func RunTasks(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if runDeleteAll {
-		deleteEcosystemWorkflows(cfg.Workflows, cmd.OutOrStdout())
-		return deleteEcosystemApps(cfg.Apps, cmd.OutOrStdout())
+		return deleteEcosystemTasks(cfg.Apps, cfg.Workflows, cmd.OutOrStdout())
 	}
 	if err := validateSelectionFlags(runSingle, runAll, followOptional, runWith); err != nil {
 		return err
 	}
 	client := cliruntime.NewCLIClient(cliruntime.SocketPath())
-	// --with may name a workflow as well as an app; each half sees only
-	// the entries that name something of its own.
+	// --with may name a task of either kind; each half sees only the
+	// entries that name something of its own.
 	appWith, wfWith := splitWith(cfg.Apps, cfg.Workflows, runWith)
 	if err := unknownWith(runWith, appWith, wfWith); err != nil {
 		return err
@@ -180,12 +179,10 @@ func RunTasks(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Workflows are registered after the apps, for two reasons: a
-	// `task:` stage resolves against a registry that already holds them,
-	// and the dangling-reference warnings are therefore accurate.
+	// Tasks with subtasks are registered after the script tasks, through
+	// their own register call.
 	//
-	// --single is skipped deliberately: the user asked for one app, not
-	// for the file's whole workflow graph.
+	// --single is skipped deliberately: it chooses one script task.
 	if !runSingle {
 		selectWorkflows(cfg.Workflows, runAll, wfWith)
 		if err := registerWorkflows(cfg.Workflows, followOptional, cmd.OutOrStdout()); err != nil {
@@ -214,12 +211,12 @@ func listRegistered(client *cliruntime.CLIClient) (registeredTasks, error) {
 	return newRegisteredTasks(infos), nil
 }
 
-// registerWorkflows sends the file's workflow definitions to the daemon
+// registerWorkflows sends the file's tasks with subtasks to the daemon
 // and prints back any non-fatal warnings.
 //
-// An optional workflow arrives Paused; the daemon keeps the paused state
-// of a workflow it already holds unless applyPaused (--follow-optional)
-// says the optional policy decides.
+// An optional task arrives Paused; the daemon keeps the paused state of
+// a task it already holds unless applyPaused (--follow-optional) says
+// the optional policy decides.
 func registerWorkflows(workflows []workflow.Config, applyPaused bool, out io.Writer) error {
 	if len(workflows) == 0 {
 		return nil
@@ -248,7 +245,7 @@ func registerWorkflows(workflows []workflow.Config, applyPaused bool, out io.Wri
 
 	var result model.RegisterResult
 	if err := json.Unmarshal(resp.Payload, &result); err != nil {
-		return fmt.Errorf("decode workflow registration: %w", err)
+		return fmt.Errorf("decode task registration: %w", err)
 	}
 	paused := make(map[string]bool, len(result.Paused))
 	for _, key := range result.Paused {
@@ -256,10 +253,10 @@ func registerWorkflows(workflows []workflow.Config, applyPaused bool, out io.Wri
 	}
 	for _, key := range result.Registered {
 		if paused[key] {
-			fmt.Fprintf(out, "workflow %s registered (paused) — resume it with: pm2 workflow resume %s\n", key, key)
+			fmt.Fprintf(out, "task %s registered with subtasks (paused) — resume it with: pm2 task resume %s\n", key, key)
 			continue
 		}
-		fmt.Fprintf(out, "workflow %s registered\n", key)
+		fmt.Fprintf(out, "task %s registered with subtasks\n", key)
 	}
 	for _, warning := range result.Warnings {
 		fmt.Fprintf(os.Stderr, "pm2: %s\n", warning)

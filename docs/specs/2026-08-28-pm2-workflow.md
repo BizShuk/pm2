@@ -1,5 +1,11 @@
 # 架構計畫 — pm2-workflow
 
+> **Superseded (2026-12-01).** Workflows were merged into tasks: a task with
+> `subtasks` in `apps:` replaces the `workflows:` block, `pm2 task` verbs replace
+> `pm2 workflow`, and retry, the webhook, and `task:` / `workflow:` stage
+> references are gone. See the README (*Tasks with subtasks*) and AGENTS.md
+> (*Only tasks*). This document is kept as the design record.
+
 - 日期：2026-08-28
 - 狀態：`Completed`（2026-08-28 實作並驗證完畢）
 - 功能名稱：`pm2-workflow`

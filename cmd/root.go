@@ -50,7 +50,6 @@ func init() {
 		RemoteCmd,
 		GpuCmd,
 		TaskCmd,
-		WorkflowCmd,
 		WebCmd,
 		MonitorCmd,
 		TaskmanagerCmd,

@@ -62,9 +62,8 @@ func selectApps(apps []process.AppConfig, all bool, with []string, registered re
 	return selected, paused
 }
 
-// splitWith divides the --with entries between the file's apps and its
-// workflows, matched on "name" or "namespace:name". An entry naming both
-// goes to both.
+// splitWith divides the --with entries between the file's script tasks
+// and its tasks with subtasks, matched on "name" or "namespace:name".
 func splitWith(apps []process.AppConfig, workflows []workflow.Config, with []string) (appWith, wfWith []string) {
 	for _, w := range with {
 		w = strings.TrimSpace(w)
@@ -88,7 +87,7 @@ func splitWith(apps []process.AppConfig, workflows []workflow.Config, with []str
 }
 
 // unknownWith rejects a --with entry that names nothing in the file, so
-// a typo does not quietly leave an app or a workflow paused.
+// a typo does not quietly leave a task paused.
 func unknownWith(with, appWith, wfWith []string) error {
 	known := make(map[string]bool, len(appWith)+len(wfWith))
 	for _, w := range append(append([]string{}, appWith...), wfWith...) {
@@ -102,16 +101,16 @@ func unknownWith(with, appWith, wfWith []string) error {
 		}
 	}
 	if len(unknown) > 0 {
-		return fmt.Errorf("--with names no app or workflow in this ecosystem file: %s", strings.Join(unknown, ", "))
+		return fmt.Errorf("--with names no task in this ecosystem file: %s", strings.Join(unknown, ", "))
 	}
 	return nil
 }
 
-// selectWorkflows applies the optional policy to the file's workflows
-// in place: an optional workflow registers paused
-// unless all is set or with names it. Whether a workflow the daemon
-// already holds keeps its own paused state is the daemon's decision
-// (see registerWorkflows), because only it knows which ones exist.
+// selectWorkflows applies the optional policy to the file's tasks with
+// subtasks in place: an optional one registers paused unless all is set
+// or with names it. Whether a task the daemon already holds keeps its
+// own paused state is the daemon's decision (see registerWorkflows),
+// because only it knows which ones exist.
 func selectWorkflows(workflows []workflow.Config, all bool, with []string) {
 	named := make(map[string]bool, len(with))
 	for _, w := range with {

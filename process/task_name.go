@@ -32,6 +32,9 @@ var taskNamePattern = regexp.MustCompile(
 
 // ValidateTaskName rejects a name outside `<Purpose> - <Frequency>`.
 func ValidateTaskName(name string) error {
+	if strings.Contains(name, "/") {
+		return fmt.Errorf("task name %q must not contain %q, which separates a subtask from its task", name, "/")
+	}
 	if taskNamePattern.MatchString(name) {
 		return nil
 	}

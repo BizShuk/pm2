@@ -18,7 +18,7 @@ State directory: `~/.config/pm2/` (created automatically on first run)
 
 ### Root command short aliases
 
-`pm2 gpu`, `pm2 workflow`, and `pm2 web` have no short alias.
+`pm2 gpu` and `pm2 web` have no short alias.
 
 | Canonical command | Short alias |
 | ----------------- | ----------- |
@@ -137,14 +137,23 @@ The task namespace is the canonical home for task lifecycle commands:
 | Canonical command | Short alias | Purpose |
 | ----------------- | ----------- | ------- |
 | `pm2 task start <config>` | `pm2 t start <config>`; `pm2 apply <config>` | Register and start tasks |
-| `pm2 task restart <target>` | `pm2 t restart <target>` | Restart a task with its stored config |
-| `pm2 task stop <target>` | `pm2 t stop <target>` | Stop a task |
-| `pm2 task pause <target>` | `pm2 t pause <target>` | Pause a task and its cron schedule |
-| `pm2 task resume <target>` | `pm2 t resume <target>` | Resume a paused task |
+| `pm2 task restart <target>` | `pm2 t restart <target>` | Restart a task, or re-run a subtask and its downstream |
+| `pm2 task stop <target>` | `pm2 t stop <target>` | Stop a task (or the run a subtask belongs to) |
+| `pm2 task pause <target>` | `pm2 t pause <target>` | Pause a task and its cron schedule, or hold a subtask |
+| `pm2 task resume <target>` | `pm2 t resume <target>` | Resume a paused task or subtask |
 | `pm2 task delete <target>` | `pm2 t delete <target>` | Delete a task |
+| `pm2 task runs [task]` | `pm2 t runs [task]` | Past runs of tasks with subtasks (reads the journal) |
+| `pm2 task show <run-id>` | `pm2 t show <run-id>` | One run and its subtasks (reads the journal) |
 
 `pm2 t` aliases the task namespace. Only `pm2 apply` is a standalone task
 action alias registered at the root.
+
+Every lifecycle verb takes any task. A `<target>` is a name, `namespace:name`,
+a numeric ID (script tasks only), a namespace, `all` (every task of both
+kinds), or a subtask by its full name `namespace:task/subtask` — nested
+subtasks continue the path (`ci:Build - Daily/test/unit`). Task keys are
+unique across both kinds, so a full name always addresses one thing; a bare
+name that both kinds answer to is an error, never a guess.
 
 ---
 
@@ -195,18 +204,33 @@ These two look similar but operate on different layers of the system:
 
 ### `pm2 task restart`
 
-Stop then immediately re-launch, preserving all config including `cron_restart`.
+A script task stops and re-launches immediately, preserving all config
+including `cron_restart`. A task with subtasks stops its run in flight and
+starts a new run of every subtask. A subtask stops the run in flight (if any)
+and starts a new run in which that subtask — every subtask inside it, for a
+group — and everything downstream of it run again; every other subtask that
+succeeded is carried over, and whatever else was left unfinished runs too.
+There is no separate retry: restarting the subtask that failed is the retry.
 
 ```bash
 pm2 task restart <name>
 pm2 task restart all
+pm2 task restart "ci:Build - Daily" --wait            # block, print the run, exit 1 unless it succeeded
+pm2 task restart "ci:Build - Daily/test/unit"         # re-run one subtask and its downstream
 ```
+
+`--wait` applies to a task with subtasks (or a subtask of one): it holds until
+the run finishes and makes the exit code the run's outcome, which is what a CI
+step keys off. A subtask restart of a paused subtask is refused — resume it
+first.
 
 ---
 
 ### `pm2 task delete`
 
-Stop and remove from the process list.
+Stop and remove from the task list. A task with subtasks has its run in
+flight stopped first. A subtask cannot be deleted — it is part of its task's
+definition; delete the task, or remove the subtask from the file and apply.
 
 ```bash
 pm2 task delete <name>
@@ -230,7 +254,8 @@ pm2 list --no-color   # plain output for logs and pipelines
 
 The table keeps runtime columns such as ID, namespace, PID, uptime, restart
 count, status, CPU, and memory. Optional metadata columns are removed on narrow
-terminals.
+terminals. Tasks with subtasks follow in a second table: namespace, name,
+subtask count, cron, state, and last run.
 
 ---
 
@@ -516,76 +541,68 @@ you would only invoke it by hand (under `sudo`) to see its output.
 
 ---
 
-### `pm2 workflow`
+### Tasks with subtasks
 
-Runs several tasks as a dependency graph. A stage starts once every stage it
-`depends_on` has finished; a stage without `depends_on` waits for the stage
-declared before it, so a plain list still runs in order. A failed dependency
-holds the waiting stage `pending` — unless that stage lists it in its own
-`continue_on_error`, in which case it starts anyway. The decision belongs to
-the dependent, so one failure can release one consumer and block another,
-while unrelated branches carry on. The run is `success` only when every stage
-succeeded. Each failed stage sends a Slack message like a failed task (see
-below). Declared in the
-same ecosystem file under a `workflows:` key. A stage runs **exactly once** —
-auto-restart, `cron_restart`, `watch` and `instances` do not apply to it — so
-a stage never appears in `pm2 list`.
+A task either runs one `script` or holds `subtasks`. A task with subtasks is a
+pure container: it runs its subtasks as a dependency graph, each **exactly
+once** — exit 0 is success, anything else is a failure. A subtask is never
+supervised: no auto-restart, `cron`, `cron_restart`, `watch` or `instances`.
+Only a top-level script task can run long-lived (`online`). See
+[Subtasks in the ecosystem file](#subtasks-in-the-ecosystem-file) for the fields.
+
+A subtask starts once every sibling it `depends_on` has finished; a subtask
+without `depends_on` waits for the sibling declared before it, so a plain list
+still runs in order. A failed dependency holds the waiting subtask `pending` —
+unless it lists that dependency in its own `continue_on_error`. A subtask may
+itself hold subtasks (a group): the group starts when its own dependencies
+allow, and its dependents wait for its whole subtree.
+
+One run carries one run ID for the whole tree. The run is done when nothing is
+running and nothing pending can start; it is `success` only when every subtask
+succeeded — a subtask left `pending` because it (or a dependency) is paused
+makes the run `failed` too.
+
+| Verb | On the task | On a subtask (`namespace:task/subtask`) |
+| --- | --- | --- |
+| `restart` | Stop the run in flight, start a new run of every subtask | Stop the run in flight, start a new run: the subtask and its downstream run, other successes are carried over |
+| `stop` | Stop the run in flight | Stop the run it belongs to |
+| `pause` | Disarm `cron` and `watch`, stop the run in flight | Hold it `pending` — in the run in flight and every later one; its downstream waits too |
+| `resume` | Re-arm `cron` and `watch` (starts no run) | Let it start again; a run in flight picks it up at once |
+| `delete` | Stop the run in flight, unregister | Refused |
 
 ```bash
-pm2 workflow list                       # declared workflows + latest outcome
-pm2 workflow run ci:nightly --wait      # trigger one; --wait blocks and prints stages
-pm2 workflow restart ci:nightly         # stop the run in flight, run everything again
-pm2 workflow retry ci:nightly --wait    # run only what the last run did not finish
-pm2 workflow restart ci:nightly --stage build   # one stage + its downstream
-pm2 workflow pause ci:nightly [--stage build]   # cron off / stage held pending
-pm2 workflow resume ci:nightly [--stage build]
-pm2 workflow runs [ref] --limit 20      # history, read from disk
-pm2 workflow show <run-id> --logs       # one run, its stages, its run log
+pm2 task restart "ci:Build - Daily" --wait   # run everything, wait for the outcome
+pm2 task pause "ci:Build - Daily/ship"       # hold one subtask
+pm2 task runs "ci:Build - Daily" --limit 20  # history, read from disk
+pm2 task show <run-id> --logs                # one run, its subtasks, its run log
 ```
 
 `runs` and `show` read the run journal directly, so they work with the daemon
-down and still find a deleted workflow's history. Only the verbs that change
-something may auto-start a daemon.
+down and still find a deleted task's history. Pause state belongs to the
+daemon: re-applying the file never resumes a paused task or subtask. A subtask
+carried over by a restart shows `success` with no new log; `pm2 task show`
+names the run it came from.
 
-A workflow is a set of task runs, so it gets the task operations on two
-layers — the whole workflow, or one stage of it (`--stage`, or the stage list
-in `pm2 monitor`):
+`pm2 monitor` lists a task with subtasks in its namespace, after the script
+tasks, marked `◆` with its state where a script task shows its uptime. On that
+row `r` restarts, `p` pauses/resumes, `d` deletes; the right pane shows the
+task's fields and every subtask (full name, status, dependencies) above the run
+log — every subtask's output in order, each line prefixed `[subtask]`. `⏎`
+enters the subtask list, where `↑↓` picks one, `r` restarts it with its
+downstream, `p` pauses/resumes it, and the log becomes that subtask's own;
+`esc` returns to the run log.
 
-| Verb | Workflow layer | Stage layer (`--stage <name>`) |
-| --- | --- | --- |
-| `restart` | Stop the run in flight, run every stage again | Run that stage and everything downstream of it; other stages keep their last successful result |
-| `retry` | Run only what the last run did not finish successfully (failed, cancelled, pending); successes are carried over | — (run-wide) |
-| `pause` | Disarm the cron schedule and stop the run in flight | The stage stays `pending` in later runs, and so does its downstream |
-| `resume` | Re-arm the schedule (starts no run) | Let the stage run again |
-| `delete` | Unregister the workflow | — (stages live in the ecosystem file) |
+Every failed subtask sends its own Slack message, exactly as a failed task does
+(same credentials, same `PM2 Task Failed` format), named
+`<namespace:task>/<subtask>` with the run ID, command, trigger, exit reason,
+the subtasks not started yet, and the subtask log's last 10 lines.
 
-Pause state belongs to the daemon: re-applying the file never resumes a paused
-workflow or stage. Pausing silences the schedule only — `run`, the webhook,
-and a nested call still start the workflow. A stage carried over by `retry` or
-a stage restart shows `success` with no new log; `pm2 workflow show` names the
-run it came from.
-
-`pm2 monitor` lists workflows in their namespace, after its processes, marked
-`◆` with their state where a process shows its uptime. On a workflow row: `r`
-restart, `t` retry, `p` pause/resume, `d` delete; the right pane shows the
-workflow's fields and stages above the run log — every stage's output in
-order, each line prefixed `[stage]`. `⏎` enters the stage list, where `↑↓`
-picks a stage, `r` restarts it with its downstream, `p` pauses/resumes it, and
-the log becomes that stage's own; `esc` returns to the run log. Each stage
-shows its status in the run in flight, or in the last run.
-
-Every failed script or task stage sends its own Slack message, exactly as a
-failed task does (same credentials, same `PM2 Task Failed` format). The task
-is shown as `<workflow>/<stage>`, with the workflow, run ID, stage position,
-trigger, exit reason, the stages not started yet, and the stage log's last 10
-lines. A `workflow:` stage is not reported itself: its child's stages
-already were.
-
-A workflow with a run in flight refuses a second trigger. A *cron* fire in that
-state is recorded `skipped` and dropped — the workflow runs late rather than
-being truncated and restarted from its first stage.
-
-`pm2 workflow` has no short alias.
+A task with a run in flight refuses a second run. A *cron* fire in that state
+is recorded `skipped` and dropped — the task runs late rather than being
+truncated and restarted from its first subtask. A subtask script may call
+`pm2 task restart`; the run's ancestry travels with it (`PM2_WORKFLOW_CHAIN`),
+so restarting its own task, or a task that restarts this one back, is refused
+as a cycle.
 
 ### `pm2 web`
 
@@ -597,29 +614,18 @@ pm2 web              # print the URL and open a browser
 pm2 web --no-open    # print only
 ```
 
-⚠️ The dashboard and its webhook bind `0.0.0.0:8502`, so they open from any
-machine on your local network, and they **check no credential**. There is no
-tunnel and no internet exposure — the LAN is the boundary. Anyone on it who can
-reach that port can trigger a workflow, and a workflow stage runs a shell
-command; treat reachability as equivalent to shell access on the machine.
-Restrict it to this machine with `pm2 daemon start --web-host 127.0.0.1`, or
-turn the server off with `--web-port 0`.
+⚠️ The dashboard binds `0.0.0.0:8502`, so it opens from any machine on your
+local network, and it **checks no credential**. There is no tunnel and no
+internet exposure — the LAN is the boundary. Anyone on it who can reach that
+port can read every task's configuration, run history, and logs. Restrict it
+to this machine with `pm2 daemon start --web-host 127.0.0.1`, or turn the
+server off with `--web-port 0`.
 
-Requests carrying a browser `Origin` that does not match the address they were
-sent to are refused, so a page on another site cannot trigger a workflow from a
-visitor's browser. A client that sends no `Origin` — curl, CI, a script — is
-unaffected.
-
-```bash
-curl -X POST http://<host>:8502/api/webhooks/ci:nightly \
-     -H 'Content-Type: application/json' -d '{"params":{"DATE":"2026-08-28"}}'
-# → 202 {"run_id":"...","workflow":"ci:nightly","status":"queued"}
-```
-
-`Content-Type: application/json` is required. `404` means no such workflow,
-`409` a run is already in flight, `429` more than ten triggers a minute.
-Everything else the server exposes is read-only — there is no HTTP route that
-restarts, stops, or deletes a task.
+The server is read-only: there is no HTTP route that starts, restarts, stops,
+or deletes a task. Requests carrying a browser `Origin` that does not match the
+address they were sent to are refused, so a page on another site cannot read
+it through a visitor's browser. A client that sends no `Origin` — curl, a
+script — is unaffected.
 
 ### `pm2 startup`
 
@@ -686,90 +692,88 @@ module.exports = {
 
 ### Config fields
 
-| Field          | Type     | Default                       | Description                                    |
-| -------------- | -------- | ----------------------------- | ---------------------------------------------- |
-| `namespace`    | string   | `"default"`                   | Process namespace                              |
-| `name`         | string   | script filename               | Process identifier — must be unique            |
-| `script`       | string   | required                      | Executable path                                |
-| `args`         | []string | `[]`                          | Arguments forwarded to the process             |
-| `instances`    | int      | `1`                           | Parallel copies (`<name>-0`, `<name>-1`, …)    |
-| `env`          | map      | `{}`                          | Env vars merged with the inherited environment |
-| `cron_restart` | string   | `""`                          | 5-field cron expression for scheduled restart  |
-| `cron`         | string   | `""`                          | 5-field cron expression to trigger execution   |
-| `watch`        | bool     | `false`                       | Watch file changes to restart                  |
-| `max_restarts` | int      | `15`                          | Crash auto-restart ceiling                     |
-| `config_file`  | string   | `"<cwd>/ecosystem.config.js"` | Path to ecosystem config file (auto-set)       |
-| `cwd`          | string   | ecosystem file directory      | Working directory used to run the process      |
-| `optional`     | bool     | `false`                       | Register paused unless selected by run flags   |
+Every entry of `apps:` is a task. An entry with `script` is a **script task**;
+an entry with `subtasks` is a **task with subtasks** (a pure container). Each
+entry of `subtasks` is a **subtask**, which holds either a `script` or further
+`subtasks` (a group). A field marked ✗ is a load error where it appears — it
+could not take effect there, so it is never silently ignored. (A script task
+still ignores keys pm2 does not know at all, as it always has.)
+
+| Field | Type | Script task | Task with subtasks | Subtask |
+| --- | --- | --- | --- | --- |
+| `name` | string | required; `<Purpose> - <Frequency>` | required; `<Purpose> - <Frequency>` | default `subtask-N`; unique among siblings |
+| `namespace` | string | default `"default"` | default `"default"` | ✗ (the task's) |
+| `script` | string | required | ✗ | required unless `subtasks` |
+| `subtasks` | []subtask | — (its presence makes the other kind) | required, ≥ 1 | makes it a group; excludes `script` |
+| `args` | []string | `[]` | ✗ | script subtask only |
+| `env` | map | merged over the inherited environment | applied to every subtask | script subtask only; layered over the task's |
+| `cwd` | string | ecosystem file directory | ecosystem file directory | script subtask only; default the task's |
+| `timeout` | duration | ✗ | default ceiling per subtask (`30m`); none if blank | script subtask only; overrides the task's |
+| `depends_on` | []string | ✗ | ✗ | sibling names; absent = previous sibling, `[]` = starts with its parent |
+| `continue_on_error` | []string | ✗ | ✗ | dependencies whose failure it tolerates |
+| `cron` | string | 5-field cron that starts the script | 5-field cron that starts a run | ✗ |
+| `watch` | bool | restart when the script changes | restart when a script subtask's `./` file changes | ✗ |
+| `optional` | bool | register paused unless selected | register paused unless selected | ✗ |
+| `instances` | int | `1`; parallel copies `<name>-N` | ✗ | ✗ |
+| `cron_restart` | string | cron that restarts the running process | ✗ | ✗ |
+| `max_restarts` | int | `15`; crash auto-restart ceiling | ✗ | ✗ |
+| `version` | string | probed from `package.json` | probed from `package.json` above `cwd` | ✗ |
+| `config_file` | string | auto-set | auto-set | ✗ |
+
+A task's name follows `<Purpose> - <Frequency>` (Purpose in Capital Case,
+Frequency one of Hourly, Daily, Weekly, Monthly, Always, On Demand), and no
+task or subtask name may contain `/` — it joins a subtask to its parent in a
+full name. Two tasks of either kind may not share `namespace:name`.
 
 ---
 
-### Workflows in the ecosystem file
+### Subtasks in the ecosystem file
 
 ```javascript
 module.exports = {
     apps: [
-        { name: "unit-tests", script: "./scripts/test.sh", optional: true }
-    ],
-    workflows: [
+        { name: "Api - Always", script: "./bin/api" },
         {
-            name: "nightly",          // required
-            namespace: "ci",           // default "default"
-            cron: "0 2 * * *",        // optional schedule
-            timeout: "30m",           // default ceiling per stage
+            name: "Nightly - Daily",        // required
+            namespace: "ci",                // default "default"
+            cron: "0 2 * * *",              // optional schedule
+            timeout: "30m",                 // default ceiling per subtask
             env: { CI: "1" },
-            stages: [
-                // no depends_on: first stage is a root, later ones wait for the previous
+            subtasks: [
+                // no depends_on: the first is a root, later ones wait for the previous
                 { name: "pull", script: "./scripts/pull.sh", args: ["--ff-only"] },
-                { name: "test", task: "unit-tests" },
-                // depends_on: [] → root, runs alongside "pull"
-                { name: "lint", script: "make lint", depends_on: [] },
-                // join: starts after both "test" and "lint" ended; a failed "lint" is tolerated
-                { name: "ship", workflow: "ci:deploy", depends_on: ["test", "lint"], continue_on_error: ["lint"] }
+                // a group: starts after "pull", done when its whole subtree is
+                { name: "test", subtasks: [
+                    { name: "unit", script: "go test ./...", depends_on: [] },
+                    { name: "lint", script: "make lint", depends_on: [] }
+                ] },
+                // starts after the whole "test" group; a failure inside it is tolerated
+                { name: "ship", script: "./scripts/push.sh", continue_on_error: ["test"] }
             ]
-        },
-        { name: "deploy", namespace: "ci", stages: [{ name: "push", script: "./scripts/push.sh" }] }
+        }
     ]
 };
 ```
 
-Each stage sets **exactly one** of `script`, `task`, or `workflow`. Declaring
-none or several is a load error that names what it found. `args`, `env`, and
-`cwd` belong to a `script` stage only — putting them on a `task` or `workflow`
-stage is rejected rather than ignored, because they would silently do nothing.
+`depends_on` names siblings only. An unknown name, a subtask depending on
+itself, a repeated name, or a dependency cycle is a load error that names the
+subtask by full path. `continue_on_error` lists the subtask's own dependencies
+whose failure it tolerates; naming a group tolerates a failure of any subtask
+inside it, but a subtask inside it that never ran still blocks. Independent
+subtasks run concurrently.
 
-`depends_on` names stages of the same workflow. An unknown name, a stage
-depending on itself, a repeated name, or a dependency cycle is a load error.
-`continue_on_error` is a list of the stage's own dependencies whose failure it
-tolerates; naming anything else (including the implicit previous stage when
-`depends_on` is set) is a load error. Independent stages run concurrently.
-
-| Stage status | Meaning | Releases dependents |
+| Subtask status | Meaning | Releases dependents |
 | --- | --- | --- |
-| `pending` | Not started; a stage blocked by a failed dependency stays here | — |
+| `pending` | Not started: blocked by a dependency, or paused | — |
 | `running` | In flight (live runs only) | — |
 | `success` | Exited 0 | yes |
 | `failed` | Non-zero exit, signal, timeout, or launch error | only dependents listing it in `continue_on_error` |
 | `cancelled` | Stopped with its run | no |
 
-A workflow is a larger task and takes the task fields that apply to it, with
-the same meaning: `namespace`, `cron`, `cron_restart` (stop the run in flight,
-run everything), `watch` (restart when a `./` script stage file changes),
-`max_restarts` (auto-retry a failed run's failed stages after 30 s; default
-`0`, not `15`), `optional`, `env`, `cwd`. `script`, `args`, and `instances`
-do not apply — the stages are the command, and a workflow runs one run at a
-time.
-
-A `task:` stage runs the registered task's command once and ignores
-`instances`, `cron`, `cron_restart`, `watch`, `max_restarts`, `paused`, and
-`optional`. Pairing `optional: true` with a `task:` stage is the intended way
-to declare a task that only ever runs as part of a workflow.
-
-A `workflow:` stage runs the child inline and waits for it. Cycles are refused
-three ways: a declared loop fails `pm2 apply` naming the path, a nested
-self-call fails that stage, and a workflow can only have one run in flight —
-that last one is what catches a stage script re-triggering through the CLI or
-the webhook.
+The old `workflows:` block is gone: a file that still has one fails to load
+with a pointer to `apps:` + `subtasks`. Definitions the daemon saved in the
+old shape are dropped at its next start (named in its log) — apply their files
+again.
 
 ## Auto-restart behaviour
 
@@ -859,16 +863,17 @@ launchctl load ~/Library/LaunchAgents/com.shuk.pm2.plist   # macOS
 │   │   └── <task-name>.<YYYY-MM-DD>.err    rotated stderr
 │   └── runs/           one JSONL line per finished task run
 │       └── <YYYY-MM-DD>.jsonl
-└── workflows/
-    ├── dump.json       registered workflow definitions
-    ├── runs/           one JSONL line per finished workflow run
-    │   └── <YYYY-MM-DD>.jsonl
-    └── logs/           one file per stage of one run
-        └── <workflow>.<run-id>.<stage>.log
+└── workflows/          tasks with subtasks
+    ├── dump.json       registered definitions
+    ├── runs/           per run: one JSONL line per finished subtask, then one summary line
+    │   └── <YYYY-MM-DD>.jsonl      (the day the run started)
+    └── logs/
+        ├── <task>.<run-id>.log             the run log: every subtask's output in order
+        └── <task>.<run-id>.<a>.<b>.log     one subtask's log; its path a/b joined with "."
 ```
 
-The run journals hold **finished** runs only — the daemon reports what is
-running, the journal reports what finished. Files older than 30 days are
+The run journals hold **finished** runs and subtasks only — the daemon reports
+what is running, the journal reports what finished. Files older than 30 days are
 pruned. `exit_code` is `null`, not `0`, when there is none to report: a launch
 that never produced a child, or a process killed by a signal (whose `signal`
 field carries the name).

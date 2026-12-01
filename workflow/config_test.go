@@ -1,25 +1,22 @@
 package workflow
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestStageKindRequiresExactlyOneForm(t *testing.T) {
+func TestStageKindIsScriptOrGroup(t *testing.T) {
 	tests := []struct {
 		name  string
 		stage Stage
 		want  StageKind
 	}{
-		{"script only", Stage{Script: "./run.sh"}, StageScript},
-		{"task only", Stage{Task: "api"}, StageTask},
-		{"workflow only", Stage{Workflow: "deploy"}, StageWorkflow},
+		{"script", Stage{Script: "./run.sh"}, StageScript},
+		{"group", Stage{Subtasks: []Stage{{Script: "x"}}}, StageGroup},
 		{"none", Stage{}, ""},
-		{"script and task", Stage{Script: "./x", Task: "api"}, ""},
-		{"script and workflow", Stage{Script: "./x", Workflow: "deploy"}, ""},
-		{"task and workflow", Stage{Task: "api", Workflow: "deploy"}, ""},
-		{"all three", Stage{Script: "./x", Task: "api", Workflow: "deploy"}, ""},
+		{"both", Stage{Script: "./x", Subtasks: []Stage{{Script: "x"}}}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -30,49 +27,48 @@ func TestStageKindRequiresExactlyOneForm(t *testing.T) {
 	}
 }
 
-// TestValidateNamesWhatWasFound: the error has to tell the user what
-// they wrote, not only what was wanted.
-func TestValidateNamesWhatWasFound(t *testing.T) {
+// TestSupervisionFieldsRejectedOnSubtask: a subtask is a one-shot
+// execution, so cron, cron_restart, max_restarts, instances, and watch
+// cannot take effect on one — a load error, never a silent no-op.
+func TestSupervisionFieldsRejectedOnSubtask(t *testing.T) {
+	for _, key := range []string{"cron", "cron_restart", "max_restarts", "instances", "watch", "task", "workflow"} {
+		t.Run(key, func(t *testing.T) {
+			raw := `{"name":"nightly","` + key + `":"x","script":"true"}`
+			var st Stage
+			err := json.Unmarshal([]byte(raw), &st)
+			if err == nil || !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), `"nightly"`) {
+				t.Errorf("want an error naming %q and the subtask, got %v", key, err)
+			}
+		})
+	}
+	var ok Stage
+	if err := json.Unmarshal([]byte(`{"name":"a","script":"x","depends_on":[],"paused":true}`), &ok); err != nil {
+		t.Errorf("a subtask's own fields must load: %v", err)
+	}
+}
+
+// TestGroupIsAPureContainer: a subtask with subtasks has no command, so
+// a field that configures one is rejected.
+func TestGroupIsAPureContainer(t *testing.T) {
+	child := []Stage{{Name: "c", Script: "true"}}
 	tests := []struct {
 		name  string
 		stage Stage
 		want  string
 	}{
-		{"none", Stage{Name: "s"}, "found: none"},
-		{"two", Stage{Name: "s", Script: "./x", Task: "api"}, "found: script, task"},
-		{"three", Stage{Name: "s", Script: "./x", Task: "a", Workflow: "b"}, "found: script, task, workflow"},
+		{"script and subtasks", Stage{Name: "g", Script: "x", Subtasks: child}, "mutually exclusive"},
+		{"args", Stage{Name: "g", Args: []string{"-x"}, Subtasks: child}, "args"},
+		{"env", Stage{Name: "g", Env: map[string]string{"A": "1"}, Subtasks: child}, "env"},
+		{"cwd", Stage{Name: "g", CWD: "/tmp", Subtasks: child}, "cwd"},
+		{"timeout", Stage{Name: "g", Timeout: "1m", Subtasks: child}, "timeout"},
+		{"neither", Stage{Name: "g"}, "either script or subtasks"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := Config{Namespace: "ci", Name: "w", Stages: []Stage{tt.stage}}
 			err := cfg.Validate()
-			if err == nil {
-				t.Fatal("want an error")
-			}
-			if !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("want message containing %q, got %q", tt.want, err)
-			}
-		})
-	}
-}
-
-// TestScriptOnlyFieldsRejectedElsewhere: a field that cannot take effect
-// is a mistake, not something to ignore.
-func TestScriptOnlyFieldsRejectedElsewhere(t *testing.T) {
-	tests := []struct {
-		name  string
-		stage Stage
-	}{
-		{"args on task", Stage{Name: "s", Task: "api", Args: []string{"--x"}}},
-		{"env on task", Stage{Name: "s", Task: "api", Env: map[string]string{"A": "1"}}},
-		{"args on workflow", Stage{Name: "s", Workflow: "deploy", Args: []string{"--x"}}},
-		{"env on workflow", Stage{Name: "s", Workflow: "deploy", Env: map[string]string{"A": "1"}}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := Config{Namespace: "ci", Name: "w", Stages: []Stage{tt.stage}}
-			if err := cfg.Validate(); err == nil {
-				t.Error("want an error; a silently ignored override is worse than a rejection")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("want message containing %q, got %v", tt.want, err)
 			}
 		})
 	}
@@ -84,54 +80,43 @@ func TestValidateRejectsStructuralProblems(t *testing.T) {
 		cfg  Config
 		want string
 	}{
-		{
-			name: "unnamed workflow",
-			cfg:  Config{Namespace: "ci", Stages: []Stage{{Name: "a", Script: "./x"}}},
-			want: "name is required",
-		},
-		{
-			name: "no stages",
-			cfg:  Config{Namespace: "ci", Name: "w"},
-			want: "at least one stage",
-		},
-		{
-			name: "duplicate stage names",
-			cfg: Config{Namespace: "ci", Name: "w", Stages: []Stage{
-				{Name: "build", Script: "./a"}, {Name: "build", Script: "./b"},
-			}},
-			want: "repeats the name",
-		},
-		{
-			name: "bad workflow timeout",
-			cfg:  Config{Namespace: "ci", Name: "w", Timeout: "30 minutes", Stages: []Stage{{Name: "a", Script: "./x"}}},
-			want: "timeout",
-		},
-		{
-			name: "bad stage timeout",
-			cfg:  Config{Namespace: "ci", Name: "w", Stages: []Stage{{Name: "a", Script: "./x", Timeout: "soon"}}},
-			want: "timeout",
-		},
+		{"unnamed task", Config{Namespace: "ci", Stages: []Stage{{Name: "a", Script: "./x"}}}, "name is required"},
+		{"no subtasks", Config{Namespace: "ci", Name: "w"}, "at least one subtask"},
+		{"slash in task name", Config{Namespace: "ci", Name: "a/b", Stages: []Stage{{Name: "a", Script: "x"}}}, "must not contain"},
+		{"slash in subtask name", Config{Namespace: "ci", Name: "w", Stages: []Stage{{Name: "a/b", Script: "x"}}}, "must not contain"},
+		{"duplicate names", Config{Namespace: "ci", Name: "w", Stages: []Stage{
+			{Name: "build", Script: "./a"}, {Name: "build", Script: "./b"},
+		}}, "repeats the name"},
+		{"duplicate names in a group", Config{Namespace: "ci", Name: "w", Stages: []Stage{
+			{Name: "g", Subtasks: []Stage{{Name: "x", Script: "a"}, {Name: "x", Script: "b"}}},
+		}}, `"g/x"`},
+		{"bad task timeout", Config{Namespace: "ci", Name: "w", Timeout: "30 minutes", Stages: []Stage{{Name: "a", Script: "./x"}}}, "timeout"},
+		{"bad subtask timeout", Config{Namespace: "ci", Name: "w", Stages: []Stage{{Name: "a", Script: "./x", Timeout: "soon"}}}, "timeout"},
+		{"dependency outside the siblings", Config{Namespace: "ci", Name: "w", Stages: []Stage{
+			{Name: "a", Script: "x"},
+			{Name: "g", Subtasks: []Stage{{Name: "b", Script: "x", DependsOn: []string{"a"}}}},
+		}}, "not a sibling"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.cfg.Validate()
-			if err == nil {
-				t.Fatal("want an error")
-			}
-			if !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("want message containing %q, got %q", tt.want, err)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("want message containing %q, got %v", tt.want, err)
 			}
 		})
 	}
 }
 
-func TestValidateAcceptsAWellFormedWorkflow(t *testing.T) {
+func TestValidateAcceptsANestedTask(t *testing.T) {
 	cfg := Config{
 		Namespace: "ci", Name: "nightly", Timeout: "30m",
 		Stages: []Stage{
 			{Name: "pull", Script: "./pull.sh", Args: []string{"--ff-only"}},
-			{Name: "test", Task: "unit-tests"},
-			{Name: "ship", Workflow: "deploy", Timeout: "5m"},
+			{Name: "test", Subtasks: []Stage{
+				{Name: "unit", Script: "go test", DependsOn: []string{}},
+				{Name: "lint", Script: "golangci-lint run", DependsOn: []string{}},
+			}},
+			{Name: "ship", Script: "./ship.sh", Timeout: "5m"},
 		},
 	}
 	if err := cfg.Validate(); err != nil {
@@ -139,70 +124,44 @@ func TestValidateAcceptsAWellFormedWorkflow(t *testing.T) {
 	}
 }
 
-// TestNormalizeResolvesScriptsOnly: a task or workflow reference is a
-// name, not a path. Rewriting it would turn "unit-tests" into a
-// directory entry that does not exist.
-func TestNormalizeResolvesScriptsOnly(t *testing.T) {
-	base := t.TempDir()
-	cfg := Config{
-		Name: "w",
-		Stages: []Stage{
-			{Name: "a", Script: "./scripts/run.sh"},
-			{Name: "b", Task: "unit-tests"},
-			{Name: "c", Workflow: "deploy"},
-		},
-	}
-	cfg.Normalize(base)
-
-	if want := filepath.Join(base, "scripts/run.sh"); cfg.Stages[0].Script != want {
-		t.Errorf("script: want %q, got %q", want, cfg.Stages[0].Script)
-	}
-	if cfg.Stages[1].Task != "unit-tests" {
-		t.Errorf("task ref was rewritten: %q", cfg.Stages[1].Task)
-	}
-	if cfg.Stages[2].Workflow != "deploy" {
-		t.Errorf("workflow ref was rewritten: %q", cfg.Stages[2].Workflow)
-	}
-}
-
 func TestNormalizeDefaults(t *testing.T) {
 	base := t.TempDir()
-	cfg := Config{Name: "w", Stages: []Stage{{Script: "./a"}, {Script: "./b"}}}
+	cfg := Config{Name: "w", Stages: []Stage{
+		{Script: "./a"},
+		{Subtasks: []Stage{{Script: "./b"}}},
+	}}
 	cfg.Normalize(base)
 
-	if cfg.Namespace != DefaultNamespace {
-		t.Errorf("namespace: want %q, got %q", DefaultNamespace, cfg.Namespace)
+	if cfg.Namespace != DefaultNamespace || cfg.CWD != base {
+		t.Errorf("namespace/cwd: got %q, %q", cfg.Namespace, cfg.CWD)
 	}
-	if cfg.CWD != base {
-		t.Errorf("cwd: want %q, got %q", base, cfg.CWD)
+	if cfg.Stages[0].Name != "subtask-1" || cfg.Stages[1].Name != "subtask-2" ||
+		cfg.Stages[1].Subtasks[0].Name != "subtask-1" {
+		t.Errorf("subtask names: got %+v", cfg.Stages)
 	}
-	if cfg.Stages[0].Name != "stage-1" || cfg.Stages[1].Name != "stage-2" {
-		t.Errorf("stage names: got %q, %q", cfg.Stages[0].Name, cfg.Stages[1].Name)
+	if want := filepath.Join(base, "a"); cfg.Stages[0].Script != want || cfg.Stages[0].CWD != base {
+		t.Errorf("script subtask: got %+v", cfg.Stages[0])
 	}
-	for i, st := range cfg.Stages {
-		if st.CWD != base {
-			t.Errorf("stage %d cwd: want %q, got %q", i, base, st.CWD)
-		}
+	if cfg.Stages[1].CWD != "" {
+		t.Errorf("a group gets no cwd of its own, got %q", cfg.Stages[1].CWD)
 	}
-	// Normalize must not invent a workflow name the way an app derives
-	// one from its script filename — there is no single script to derive from.
+	if nested := cfg.Stages[1].Subtasks[0]; nested.CWD != base || nested.Script != filepath.Join(base, "b") {
+		t.Errorf("nested script subtask: got %+v", nested)
+	}
 	unnamed := Config{Stages: []Stage{{Script: "./a"}}}
 	unnamed.Normalize(base)
 	if unnamed.Name != "" {
-		t.Errorf("Normalize must not invent a name, got %q", unnamed.Name)
+		t.Errorf("Normalize must not invent a task name, got %q", unnamed.Name)
 	}
 }
 
-func TestTimeoutDurationFallsBackToWorkflow(t *testing.T) {
+func TestTimeoutDurationFallsBackToTask(t *testing.T) {
 	cfg := Config{Timeout: "30m"}
 	if got := cfg.TimeoutDuration(Stage{}); got.String() != "30m0s" {
 		t.Errorf("inherit: want 30m0s, got %s", got)
 	}
 	if got := cfg.TimeoutDuration(Stage{Timeout: "5s"}); got.String() != "5s" {
 		t.Errorf("override: want 5s, got %s", got)
-	}
-	if got := (Config{}).TimeoutDuration(Stage{}); got != 0 {
-		t.Errorf("no limit: want 0, got %s", got)
 	}
 }
 
@@ -211,17 +170,19 @@ func TestValidateAllRejectsDuplicateKeys(t *testing.T) {
 		{Namespace: "ci", Name: "w", ConfigFile: "a.js", Stages: []Stage{{Name: "s", Script: "./x"}}},
 		{Namespace: "ci", Name: "w", ConfigFile: "b.js", Stages: []Stage{{Name: "s", Script: "./y"}}},
 	}
-	err := ValidateAll(cfgs)
-	if err == nil || !strings.Contains(err.Error(), "declared twice") {
+	if err := ValidateAll(cfgs); err == nil || !strings.Contains(err.Error(), "declared twice") {
 		t.Errorf("want a duplicate-key error, got %v", err)
 	}
 }
 
-func TestParseKey(t *testing.T) {
+func TestParseAndSplitRef(t *testing.T) {
 	if c, n := ParseKey("ci:nightly"); c != "ci" || n != "nightly" {
 		t.Errorf("qualified: got (%q, %q)", c, n)
 	}
-	if c, n := ParseKey("nightly"); c != "" || n != "nightly" {
-		t.Errorf("bare: got (%q, %q)", c, n)
+	if top, path := SplitRef("ci:build/test/unit"); top != "ci:build" || path != "test/unit" {
+		t.Errorf("subtask ref: got (%q, %q)", top, path)
+	}
+	if top, path := SplitRef("build"); top != "build" || path != "" {
+		t.Errorf("task ref: got (%q, %q)", top, path)
 	}
 }

@@ -21,9 +21,8 @@ fields documented here instead of assuming upstream PM2 compatibility.
 - Saving the registered process list or resurrecting it after daemon startup.
 - Inspecting or updating layered PM2 application settings with `pm2 config`.
 - Designing ecosystem files interactively or installing planner agents.
-- Chaining several tasks into an ordered workflow, running one, or reading a
-  workflow's run history.
-- Triggering a workflow from an external system through the HTTP webhook.
+- Declaring a task that runs subtasks by their dependencies (a pipeline),
+  restarting it or one of its subtasks, or reading its run history.
 - Reading a task's trigger history: when it fired, what it exited with.
 
 When NOT to use:
@@ -44,7 +43,7 @@ When NOT to use:
 | `pm2 monitor`     | `pm2 m`     |
 | `pm2 list`        | `pm2 l`     |
 
-`pm2 workflow` and `pm2 web` have no short alias — the alias table above is
+`pm2 web` has no short alias — the alias table above is
 the product's, not a pattern to extend.
 
 Root help renders these as dedicated command, alias, and description columns.
@@ -60,16 +59,23 @@ Task lifecycle verbs have no other root aliases. Use `pm2 task restart`, not
 `pm2 restart`; the same rule applies to `stop`, `pause`, `resume`, and
 `delete`.
 
+A `<target>` is a name, `namespace:name`, a numeric ID (script tasks only), a
+namespace, `all` (every task of both kinds), or a subtask by its full name
+`namespace:task/subtask` (nested: `ci:Build - Daily/test/unit`). Keys are
+unique across both kinds of task; a bare name both kinds answer to is refused.
+
 | Command                                          | Purpose                                          | Usage / Key Flags                                                                |
 | ------------------------------------------------ | ------------------------------------------------ | -------------------------------------------------------------------------------- |
 | `pm2 start` / `pm2 daemon start`                 | Spawn the daemon process                         | `--foreground` to run blocking in foreground                                     |
 | `pm2 task start [target]` / `pm2 apply [target]` | Apply apps from an ecosystem file or GitHub repo | Defaults to `./ecosystem.config.js`; accepts `--all`, `--with`, `--follow-optional`, `--single`       |
-| `pm2 task restart <name\|id\|all>`               | Restart a task                                   | Closes, re-spawns, and re-registers scheduler                                    |
-| `pm2 task stop <target>`                         | Stop a task gracefully                           | `SIGTERM` escalated to `SIGKILL` after 5 seconds                                 |
-| `pm2 task pause <target>`                        | Suspend a task and its cron schedule             | Removes scheduler entries; status becomes `paused`                               |
-| `pm2 task resume <target>`                       | Resume a paused task                             | Re-registers cron and launches the process                                       |
-| `pm2 task delete <target>`                       | Remove a task from the registry                  | Removes configuration and stops process                                          |
-| `pm2 list` / `pm2 l` / `pm2 ls` / `pm2 status`   | Print a non-interactive process table            | Bordered snapshot; `--no-color` for plain output                                 |
+| `pm2 task restart <target> [--wait]`             | Restart a task, or re-run a subtask + downstream | Script task: re-spawn. With subtasks: new run; `--wait` exits non-zero on failure |
+| `pm2 task stop <target>`                         | Stop a task gracefully                           | `SIGTERM` escalated to `SIGKILL` after 5 seconds; a run is cancelled             |
+| `pm2 task pause <target>`                        | Suspend a task and its cron schedule             | Removes scheduler entries; a paused subtask stays `pending`                      |
+| `pm2 task resume <target>`                       | Resume a paused task or subtask                  | Re-registers cron and launches the process                                       |
+| `pm2 task delete <target>`                       | Remove a task from the registry                  | Stops it first; a subtask cannot be deleted                                      |
+| `pm2 task runs [task] [--limit N]`               | Past runs of tasks with subtasks                 | Reads the journal; no daemon needed                                              |
+| `pm2 task show <run-id> [--logs]`                | One run, its subtasks, its run log               | Reads the journal; no daemon needed                                              |
+| `pm2 list` / `pm2 l` / `pm2 ls` / `pm2 status`   | Print a non-interactive task table               | Process table, then one row per task with subtasks; `--no-color`                 |
 | `pm2 logs [name\|id\|namespace]`                 | Stream logs to stdout/stderr                     | Continues until Ctrl+C; output includes datetime and app name                    |
 | `pm2 save`                                       | Persist current app configs                      | Saves to `~/.config/pm2/dump.json`                                                      |
 | `pm2 resurrect`                                  | Restore saved app configs                        | Loads from `~/.config/pm2/dump.json`                                                    |
@@ -138,8 +144,12 @@ The format is enforced: `pm2 apply` / `pm2 task start` reject an ecosystem
 file with any app name outside it, and `pm2 wizard` / `pm2 wizard install`
 refuse to write one (including names merged from an existing file).
 
+The rule covers both kinds of top-level task. Subtask names are free-form
+(`subtask-N` by default). No name may contain `/`, which joins a subtask to its
+parent in a full name.
+
 Names contain spaces, so quote them on the command line
-(`pm2 logs "Clean Cache - Weekly"`) and in `task:` stage references.
+(`pm2 logs "Clean Cache - Weekly"`, `pm2 task restart "ci:Build - Daily/test"`).
 
 ## Key Differences
 
@@ -168,147 +178,76 @@ Names contain spaces, so quote them on the command line
 
 ## Ecosystem Configurations
 
-`ecosystem.config.js` / `ecosystem.config.json` declare `apps:` and `workflows:`.
-The full format — AppConfig fields, usage patterns, workflow and stage fields,
-dependency rules, and the three-line stage layout — is in
+`ecosystem.config.js` / `ecosystem.config.json` declare one `apps:` list; every
+entry is a task — a **script task** (`script`) or a **task with subtasks**
+(`subtasks`). The full format — the field matrix for script task, task with
+subtasks, and subtask; usage patterns; dependency rules; and the three-line
+subtask layout — is in
 [references/ecosystem-format.md](references/ecosystem-format.md).
 
-## Workflows
+## Tasks with subtasks
 
-A workflow is a dependency graph of stages. It is declared in the same
-`ecosystem.config.js`, under a new top-level `workflows:` key beside `apps:`.
+A task with subtasks is a pure container: it runs its subtasks as a
+dependency graph, each **exactly once** — exit 0 is success, anything else is a
+failure. A subtask is never supervised: no auto-restart, no `cron`, no
+`cron_restart`, no `watch`, no `instances` (each is a load error on a subtask).
+Only a top-level script task can stay `online`. A subtask holds a `script` or
+further `subtasks` (a group); `depends_on` names siblings only.
 
-A stage runs **exactly once**. Success means exit code 0 and nothing else. None
-of pm2's supervision behaviour applies to a stage — no auto-restart, no
-`cron_restart`, no `watch`, no `instances`. A stage is an execution, not a
-registration, so it never appears in `pm2 list`; use `pm2 workflow list` for a
-run in flight and `pm2 workflow show` for one that finished.
+One run carries one run ID for the whole tree. The run is done when nothing is
+running and nothing pending can start, and is `success` only when every
+subtask succeeded — a subtask left `pending` because it is paused makes the run
+`failed`. A subtask never appears in the process table; `pm2 monitor` shows it
+on its task's `◆` row, `pm2 task show` after the run finished.
 
-### Commands
+### Verbs
 
-| Command | What it does | Needs the daemon |
+| Verb | On the task | On a subtask (`namespace:task/subtask`) |
 | --- | --- | --- |
-| `pm2 workflow list` | Declared workflows and their latest outcome | yes |
-| `pm2 workflow run <ref> [--wait]` | Trigger one run | yes |
-| `pm2 workflow restart <ref> [--stage s] [--wait]` | Re-run everything, or one stage + its downstream | yes |
-| `pm2 workflow retry <ref> [--wait]` | Re-run only what the last run did not finish | yes |
-| `pm2 workflow pause <ref> [--stage s]` | Disarm cron + stop the run, or hold one stage `pending` | yes |
-| `pm2 workflow resume <ref> [--stage s]` | Re-arm cron, or release a held stage | yes |
-| `pm2 workflow runs [ref] [--limit N]` | Run history, read from disk | no |
-| `pm2 workflow show <run-id> [--logs]` | One run, its stages, its output | no |
-| `pm2 web [--no-open]` | Print and open the dashboard URL | yes |
+| `restart` | Stop the run in flight, start a new run of every subtask | Stop the run in flight, start a new run: the subtask and its downstream run, other successes are carried over |
+| `stop` | Stop the run in flight | Stop the run it belongs to |
+| `pause` | Disarm `cron` + `watch`, stop the run in flight | Hold it `pending` (in the run in flight too); its downstream waits |
+| `resume` | Re-arm (starts no run) | Release it; a run in flight picks it up |
+| `delete` | Stop the run, unregister | Refused |
 
-`runs` and `show` read the journal directly, so history survives the daemon
-being down and outlives a workflow you deleted. Only the verbs that change
-something may auto-start a daemon.
+There is **no retry verb**: restarting the subtask that failed is the retry.
+`--wait` on `restart` blocks until the run finishes and exits non-zero unless
+it succeeded. Pause state belongs to the daemon — re-applying the file never
+resumes a paused task or subtask. A subtask carried over by a restart shows
+`success` with no new log; `pm2 task show` names the run it came from.
 
-### Two layers of operations
+`pm2 monitor` lists a task with subtasks in its namespace, after the script
+tasks, marked `◆`. On that row `r` restarts, `p` pauses/resumes, `d` deletes;
+`⏎` enters the subtask list, where `r` restarts the selected subtask with its
+downstream and `p` pauses/resumes it. The right pane lists every subtask by
+full name with its status and dependencies above the run log.
 
-A workflow is a set of task runs, so it gets the task operations on two
-layers — the whole workflow, or one stage of it (`--stage`, or the stage list
-in `pm2 monitor`):
+Every failed subtask sends its own Slack message, exactly as a failed task
+does, named `<namespace:task>/<subtask>` with the run ID, command, trigger,
+exit reason, the subtasks not started yet, and the last 10 log lines.
 
-| Verb | Workflow layer | Stage layer (`--stage <name>`) |
-| --- | --- | --- |
-| `restart` | Stop the run in flight, run every stage again | Run that stage and everything downstream of it; other stages keep their last successful result |
-| `retry` | Run only what the last run did not finish successfully (failed, cancelled, pending); successes are carried over | — (run-wide) |
-| `pause` | Disarm the cron schedule and stop the run in flight | The stage stays `pending` in later runs, and so does its downstream |
-| `resume` | Re-arm the schedule (starts no run) | Let the stage run again |
-| `delete` | Unregister the workflow | — (stages live in the ecosystem file) |
+### Loops
 
-Pause state belongs to the daemon: re-applying the file never resumes a paused
-workflow or stage. Pausing silences the schedule only — `run`, the webhook,
-and a nested call still start the workflow. A stage carried over by `retry` or
-a stage restart shows `success` with no new log; `pm2 workflow show` names the
-run it came from.
-
-`pm2 monitor` lists workflows in their namespace, after its processes, marked
-`◆` with their state where a process shows its uptime. On a workflow row: `r`
-restart, `t` retry, `p` pause/resume, `d` delete; the right pane shows the
-workflow's fields and stages above the run log — every stage's output in
-order, each line prefixed `[stage]`. `⏎` enters the stage list, where `↑↓`
-picks a stage, `r` restarts it with its downstream, `p` pauses/resumes it, and
-the log becomes that stage's own; `esc` returns to the run log. Each stage
-shows its status in the run in flight, or in the last run.
-
-Every failed script or task stage sends its own Slack message, exactly as a
-failed task does (same credentials, same `PM2 Task Failed` format). The task
-is shown as `<workflow>/<stage>`, with the workflow, run ID, stage position,
-trigger, exit reason, the stages not started yet, and the stage log's last 10
-lines. A `workflow:` stage is not reported itself: its child's stages
-already were.
-
-`<ref>` is `namespace:name`, or a bare `name` when it is unambiguous.
+A subtask script may call `pm2 task restart`. The run's ancestry travels
+through `PM2_WORKFLOW_CHAIN`, so restarting its own task, or a task that
+restarts this one back, is refused as a cycle — even fire-and-forget. A
+dependency cycle among siblings fails `pm2 apply`. A task has one run in flight
+at a time: a cron fire that lands on a running task is recorded `skipped`, so
+the task runs late rather than being truncated.
 
 ### File format
 
-Workflow fields, stage fields, dependency rules, and the required stage layout:
-[references/ecosystem-format.md](references/ecosystem-format.md#workflows).
+Fields, dependency rules, and the required subtask layout:
+[references/ecosystem-format.md](references/ecosystem-format.md#tasks-with-subtasks).
 
-### Workflows calling workflows
+## Web dashboard
 
-A `workflow:` stage runs the child inline and waits for it; the child's outcome
-is the stage's outcome. Four guards stop a loop:
-
-1. A cycle among declared `workflow:` stages fails the whole `pm2 apply`,
-   naming the path (`ci:a -> ci:b -> ci:a`).
-2. A nested call to a workflow already on the current chain fails that stage.
-   Nesting is capped at 8 deep.
-3. A stage script calling `pm2 workflow run` / `restart` / `retry` inherits
-   the chain through `PM2_WORKFLOW_CHAIN`; re-triggering a workflow it
-   descends from is refused as a cycle, even fire-and-forget.
-4. **A workflow can only have one run in flight.** The webhook carries no
-   chain, so this is what bounds a loop through it.
-
-A cron fire that lands on a running workflow is recorded `skipped` and dropped
-— the workflow runs late rather than being truncated and restarted. An explicit
-trigger gets an error instead, because somebody is waiting for the answer.
-
-## Webhook
-
-`pm2 daemon start` also starts an HTTP server. `pm2 web` prints and opens
-its URL; `pm2 daemon status` shows the address.
-
-```bash
-curl -X POST http://<host>:8502/api/webhooks/ci:nightly \
-     -H 'Content-Type: application/json' \
-     -d '{"params": {"DATE": "2026-08-28"}}'
-# → 202 {"run_id":"20260828T030012-a1b2c3","workflow":"ci:nightly","status":"queued"}
-```
-
-`This endpoint is reachable from the local network and checks no credential.`
-There is no tunnel and no internet exposure — the LAN is the boundary. Anyone
-on it who can reach port 8502 can trigger a workflow, and a workflow stage runs
-a shell command; treat reachability as equivalent to shell access on the
-machine. Restrict it with `pm2 daemon start --web-host 127.0.0.1`, or disable
-the server entirely with `--web-port 0`.
-
-A request carrying a browser `Origin` that does not match the address it was
-sent to is refused with `403` — that is what stops a page on another site
-triggering a workflow from a visitor's browser. A client sending no `Origin`
-(curl, CI, a script) is unaffected.
-
-`Content-Type: application/json` is required. This is content negotiation, but
-it also means a cross-origin POST from a page in someone's browser has to clear
-a CORS preflight that pm2 never answers.
-
-| Response | Meaning |
-| --- | --- |
-| `202` | Run started. `Location` points at it; poll rather than waiting on the connection |
-| `400` | Malformed body, unknown field, or an invalid param name |
-| `404` | No such workflow (the error does not list the known ones) |
-| `409` | A run of this workflow is already in flight, with its run id |
-| `415` | Missing or wrong `Content-Type` |
-| `403` | A browser `Origin` that does not match the address requested |
-| `429` | More than 10 triggers for this workflow in a minute |
-| `503` | Too many workflow runs in flight |
-
-The 202 does not echo `params` back.
-
-### HTTP endpoints
-
-Everything else is read-only. `There is no task-mutating endpoint` — nothing
-over HTTP can restart, stop, or delete a task.
+`pm2 web` prints and opens the dashboard the daemon serves on `0.0.0.0:8502`.
+It is **read-only** and **unauthenticated**: anyone on the LAN who can reach
+the port can read every task's configuration, history, and logs, and nothing
+over HTTP can start, restart, stop, or delete a task. There is no webhook.
+Requests carrying a browser `Origin` that does not match the address are
+refused.
 
 ```
 GET  /                                            dashboard
@@ -316,11 +255,10 @@ GET  /healthz
 GET  /api/status                                  daemon info
 GET  /api/tasks                                   live task table
 GET  /api/tasks/runs?name=&limit=&status=         task trigger history
-GET  /api/workflows                               declared workflows
-GET  /api/workflows/runs?limit=                   runs, in flight first
-GET  /api/workflows/runs/{runID}                  one run and its stages
-GET  /api/workflows/runs/{runID}/logs/{stage}     stage output (text/plain)
-POST /api/webhooks/{workflow}                     trigger a run
+GET  /api/workflows                               tasks with subtasks
+GET  /api/workflows/runs?limit=                   their runs, in flight first
+GET  /api/workflows/runs/{runID}                  one run and its subtasks
+GET  /api/workflows/runs/{runID}/logs/{subtask}   one subtask's output (full name)
 ```
 
 Port `8502` (internal admin segment) and host `0.0.0.0` are the defaults; override with `--web-host` /
@@ -329,13 +267,16 @@ config keys such as `web.port` are silently ignored — always use the flat form
 
 ## Run history
 
-Both journals are append-only JSONL under the state directory, one line per
-**finished** run:
+Both journals are append-only JSONL under the state directory. A script task
+writes one line per **finished** run; a task with subtasks writes one
+`subtask` line per finished subtask, then one `workflow` summary line, all in
+the day file of the run's start (`pm2 task runs` / `show` fold them back):
 
 ```
-~/.config/pm2/tasks/runs/YYYY-MM-DD.jsonl        task runs
-~/.config/pm2/workflows/runs/YYYY-MM-DD.jsonl    workflow runs
-~/.config/pm2/workflows/logs/<wf>.<runID>.<stage>.log
+~/.config/pm2/tasks/runs/YYYY-MM-DD.jsonl        script task runs
+~/.config/pm2/workflows/runs/YYYY-MM-DD.jsonl    runs of tasks with subtasks
+~/.config/pm2/workflows/logs/<task>.<runID>.log           the run log
+~/.config/pm2/workflows/logs/<task>.<runID>.<a>.<b>.log   subtask a/b
 ```
 
 A run in flight is not in the journal — the daemon reports what is running, the
@@ -508,14 +449,18 @@ active, and cannot be combined with `--all` or `--with`.
 - Using `pm2 config` to change process definitions; it manages application
   settings, not ecosystem tasks.
 - Forgetting that relative `script` paths resolve against the config file's directory, not the shell's CWD when running `pm2 task start`.
-- Putting `args`, `env`, or `cwd` on a `task:` or `workflow:` stage. Those apply
-  only to a `script` stage and are rejected at load rather than ignored.
-- Expecting a workflow stage to appear in `pm2 list`. Stages are one-shot
-  executions and never enter the registry; use `pm2 workflow list` / `show`.
-- Expecting a failing stage to be retried. `max_restarts` does not apply to a
-  stage; exit non-zero and the run stops there.
+- Writing a `workflows:` block or `pm2 workflow ...`. Both are gone: declare
+  the task in `apps:` with `subtasks`, and use the `pm2 task` verbs.
+- Putting `cron`, `cron_restart`, `max_restarts`, `instances`, or `watch` on a
+  subtask, or `script` / `max_restarts` on a task with subtasks. Each is a load
+  error, not a silent no-op.
+- Looking for a retry command. Restart the subtask that failed: it and its
+  downstream run again, every other success is carried over.
+- Expecting a subtask to appear in the process table of `pm2 list`. Subtasks
+  are one-shot executions and never enter the registry; use `pm2 monitor` or
+  `pm2 task show`.
 - Setting `web.port` in the config file. Nested keys are silently ignored — use
   the flat `web_port` / `APP_WEB_PORT`.
-- Assuming the webhook is protected because its port number is in the internal
+- Assuming the dashboard is private because its port number is in the internal
   segment. The number says "admin console"; the bind is LAN-wide and there is
-  no credential check.
+  no credential check — it exposes every task's configuration and logs.

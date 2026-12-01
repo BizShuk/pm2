@@ -180,10 +180,10 @@ func (h *Hub) Forward(target string, req model.Request) (model.Response, error) 
 		return model.Response{}, fmt.Errorf("%w: %s", ErrUnknownHost, target)
 	}
 
-	// Long-running blocking workflow runs must not be cut short by a 30s timeout.
+	// A restart that waits for its run must not be cut short by a 30s timeout.
 	ctx := context.Background()
 	var cancel context.CancelFunc
-	if req.Command != model.CmdWorkflowRun || req.Workflow == nil || !req.Workflow.Wait {
+	if req.Command != model.CmdRestart || req.Workflow == nil || !req.Workflow.Wait {
 		ctx, cancel = context.WithTimeout(ctx, defaultRPCTimeout)
 		defer cancel()
 	}

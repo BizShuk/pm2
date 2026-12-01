@@ -445,8 +445,8 @@ async function refresh() {
 
     var bar = document.getElementById("warnbar");
     bar.hidden = false;
-    bar.textContent = "This dashboard and its webhook are reachable from the local network without authentication. " +
-      "Anyone who can reach " + (status.web_addr || "this port") + " can trigger a workflow, which runs shell commands on this machine.";
+    bar.textContent = "This dashboard is reachable from the local network without authentication. " +
+      "Anyone who can reach " + (status.web_addr || "this port") + " can read every task's configuration, history, and logs.";
 
     state.tasks = await get("/api/tasks");
     state.workflows = await get("/api/workflows");

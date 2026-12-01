@@ -9,7 +9,6 @@ import (
 	"github.com/bizshuk/pm2/daemon/logstream"
 	"github.com/bizshuk/pm2/daemon/remote"
 	"github.com/bizshuk/pm2/daemon/web"
-	"github.com/bizshuk/pm2/daemon/wfengine"
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
@@ -43,8 +42,9 @@ func (pm *ProcessManager) WebWorkflows() []web.WorkflowSummary {
 	list := pm.workflows.List()
 	out := make([]web.WorkflowSummary, 0, len(list))
 	for _, st := range list {
-		stages := make([]string, 0, len(st.Stages))
-		for _, stage := range st.Stages {
+		subs := st.Subtasks()
+		stages := make([]string, 0, len(subs))
+		for _, stage := range subs {
 			stages = append(stages, stage.Name)
 		}
 		out = append(out, web.WorkflowSummary{
@@ -70,19 +70,6 @@ func (pm *ProcessManager) WebActiveRuns() []web.RunSummary {
 	return out
 }
 
-// WebTriggerWorkflow starts a run and returns as soon as it is claimed.
-// The webhook must not hold a connection open for the length of a run.
-func (pm *ProcessManager) WebTriggerWorkflow(name, trigger string) (web.RunSummary, error) {
-	run, err := pm.workflows.Run(name, trigger, false)
-	if err != nil {
-		return web.RunSummary{}, err
-	}
-	return web.RunSummary{
-		RunID: run.ID, Workflow: run.Key(), Trigger: run.Trigger,
-		StartedAt: run.StartedAt, Running: true,
-	}, nil
-}
-
 // webBackend adapts ProcessManager's method names to web.Backend's.
 // A thin named type rather than renaming the Manager methods: the two
 // interfaces genuinely want different things from ListWorkflows — one
@@ -99,10 +86,6 @@ func (b webBackend) TaskStatus(taskKey string) string {
 func (b webBackend) DaemonStatus() process.DaemonInfo     { return b.pm.DaemonStatus() }
 func (b webBackend) ListWorkflows() []web.WorkflowSummary { return b.pm.WebWorkflows() }
 func (b webBackend) ActiveRuns() []web.RunSummary         { return b.pm.WebActiveRuns() }
-
-func (b webBackend) TriggerWorkflow(name, trigger string) (web.RunSummary, error) {
-	return b.pm.WebTriggerWorkflow(name, trigger)
-}
 
 func (b webBackend) SubscribeLogs(tasks []string, stream string) web.LogSubscription {
 	var taskSet map[string]struct{}
@@ -250,8 +233,9 @@ func (r remoteWebBackend) ListWorkflows() []web.WorkflowSummary {
 	}
 	out := make([]web.WorkflowSummary, 0, len(list))
 	for _, st := range list {
-		stages := make([]string, 0, len(st.Stages))
-		for _, stage := range st.Stages {
+		subs := st.Subtasks()
+		stages := make([]string, 0, len(subs))
+		for _, stage := range subs {
 			stages = append(stages, stage.Name)
 		}
 		out = append(out, web.WorkflowSummary{
@@ -278,36 +262,6 @@ func (r remoteWebBackend) ActiveRuns() []web.RunSummary {
 		}
 	}
 	return out
-}
-
-func (r remoteWebBackend) TriggerWorkflow(name, trigger string) (web.RunSummary, error) {
-	resp, err := r.forward(model.Request{
-		Command:  model.CmdWorkflowRun,
-		Workflow: &model.WorkflowReq{Ref: name, Wait: false},
-	})
-	if err != nil {
-		msg := err.Error()
-		switch {
-		case strings.Contains(msg, "in progress") || strings.Contains(msg, "already running"):
-			return web.RunSummary{}, wfengine.ErrRunInProgress
-		case strings.Contains(msg, "unknown workflow") || strings.Contains(msg, "not found"):
-			return web.RunSummary{}, wfengine.ErrUnknownWorkflow
-		case strings.Contains(msg, "too many"):
-			return web.RunSummary{}, wfengine.ErrTooManyRuns
-		}
-		return web.RunSummary{}, err
-	}
-	var run workflow.Run
-	if err := json.Unmarshal(resp.Payload, &run); err != nil {
-		return web.RunSummary{}, err
-	}
-	return web.RunSummary{
-		RunID:     run.ID,
-		Workflow:  run.Key(),
-		Trigger:   run.Trigger,
-		StartedAt: run.StartedAt,
-		Running:   true,
-	}, nil
 }
 
 func (r remoteWebBackend) SubscribeLogs(tasks []string, stream string) web.LogSubscription {

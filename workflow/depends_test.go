@@ -24,7 +24,7 @@ func TestDependenciesDefaultToPreviousStage(t *testing.T) {
 	)
 	want := [][]string{nil, {"a"}, {}, {"a", "c"}}
 	for i := range c.Stages {
-		if got := c.Dependencies(i); !reflect.DeepEqual(got, want[i]) {
+		if got := siblingDeps(c.Stages, i); !reflect.DeepEqual(got, want[i]) {
 			t.Errorf("stage %q: want %v, got %v", c.Stages[i].Name, want[i], got)
 		}
 	}
@@ -39,7 +39,7 @@ func TestValidateRejectsBadDependsOn(t *testing.T) {
 		stages []Stage
 		want   string
 	}{
-		{"unknown", []Stage{{Name: "a", Script: "x", DependsOn: []string{"nope"}}}, `depends on "nope", which is not a stage`},
+		{"unknown", []Stage{{Name: "a", Script: "x", DependsOn: []string{"nope"}}}, `depends on "nope", which is not a sibling`},
 		{"self", []Stage{{Name: "a", Script: "x", DependsOn: []string{"a"}}}, "depends on itself"},
 		{"twice", []Stage{
 			{Name: "a", Script: "x"},
@@ -48,7 +48,7 @@ func TestValidateRejectsBadDependsOn(t *testing.T) {
 		{"cycle", []Stage{
 			{Name: "a", Script: "x", DependsOn: []string{"b"}},
 			{Name: "b", Script: "x"}, // implicitly depends on a
-		}, "stage dependency cycle: a -> b -> a"},
+		}, "subtask dependency cycle: a -> b -> a"},
 		{"tolerates a non-dependency", []Stage{
 			{Name: "a", Script: "x"},
 			{Name: "b", Script: "x", DependsOn: []string{}},

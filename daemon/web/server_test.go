@@ -2,7 +2,6 @@ package web
 
 import (
 	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/bizshuk/pm2/daemon/wfengine"
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
 )
@@ -24,8 +21,6 @@ type stubBackend struct {
 	status    process.DaemonInfo
 	workflows []WorkflowSummary
 	active    []RunSummary
-	triggerFn func(name, trigger string) (RunSummary, error)
-	triggered []string
 }
 
 func (b *stubBackend) ListTasks() []process.ProcessInfo { return b.tasks }
@@ -44,13 +39,6 @@ func (b *stubBackend) TaskStatus(taskKey string) string {
 func (b *stubBackend) DaemonStatus() process.DaemonInfo { return b.status }
 func (b *stubBackend) ListWorkflows() []WorkflowSummary { return b.workflows }
 func (b *stubBackend) ActiveRuns() []RunSummary         { return b.active }
-func (b *stubBackend) TriggerWorkflow(name, trigger string) (RunSummary, error) {
-	b.triggered = append(b.triggered, name)
-	if b.triggerFn != nil {
-		return b.triggerFn(name, trigger)
-	}
-	return RunSummary{RunID: "20260828T030012-a1b2c3", Workflow: name, Trigger: trigger}, nil
-}
 
 func (b *stubBackend) SubscribeLogs(tasks []string, stream string) LogSubscription {
 	return newStubLogSub()
@@ -185,14 +173,6 @@ func TestTaskViewOmitsEnv(t *testing.T) {
 func TestSameOriginGuardBlocksAnotherSite(t *testing.T) {
 	s := newTestServer(nil, nil)
 
-	blocked := do(t, s, http.MethodPost, "/api/webhooks/nightly", `{}`, map[string]string{
-		"Content-Type": "application/json",
-		"Origin":       "https://evil.example",
-	})
-	if blocked.Code != http.StatusForbidden {
-		t.Errorf("cross-origin POST: want 403, got %d", blocked.Code)
-	}
-
 	// Read routes are guarded too: they expose the task table and config.
 	read := do(t, s, http.MethodGet, "/api/tasks", "", map[string]string{"Origin": "https://evil.example"})
 	if read.Code != http.StatusForbidden {
@@ -206,9 +186,8 @@ func TestSameOriginGuardBlocksAnotherSite(t *testing.T) {
 func TestSameOriginGuardIsTransparentToRealClients(t *testing.T) {
 	s := newTestServer(nil, nil)
 
-	noOrigin := do(t, s, http.MethodPost, "/api/webhooks/nightly", `{}`,
-		map[string]string{"Content-Type": "application/json"})
-	if noOrigin.Code != http.StatusAccepted {
+	noOrigin := do(t, s, http.MethodGet, "/api/tasks", "", nil)
+	if noOrigin.Code != http.StatusOK {
 		t.Errorf("a client sending no Origin must be accepted, got %d", noOrigin.Code)
 	}
 
@@ -275,143 +254,6 @@ func TestURLRewritesWildcardForABrowser(t *testing.T) {
 	}
 }
 
-// --- webhook ---------------------------------------------------------
-
-func TestWebhookAccepted(t *testing.T) {
-	backend := &stubBackend{}
-	w := do(t, newTestServer(backend, nil), http.MethodPost, "/api/webhooks/nightly",
-		`{"params":{"DATE":"2026-08-28"}}`, map[string]string{"Content-Type": "application/json"})
-
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("want 202, got %d: %s", w.Code, w.Body)
-	}
-	if loc := w.Header().Get("Location"); !strings.Contains(loc, "/api/workflows/runs/") {
-		t.Errorf("want a Location pointing at the run, got %q", loc)
-	}
-
-	var body map[string]string
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if body["run_id"] == "" || body["workflow"] != "nightly" {
-		t.Errorf("unexpected body: %v", body)
-	}
-	// Whatever a caller sent is its own business, not this endpoint's to
-	// republish — and the params are exactly where a secret would be.
-	if strings.Contains(w.Body.String(), "2026-08-28") {
-		t.Errorf("202 must not echo params back: %s", w.Body)
-	}
-}
-
-func TestWebhookRequiresJSONContentType(t *testing.T) {
-	w := do(t, newTestServer(nil, nil), http.MethodPost, "/api/webhooks/nightly",
-		`{}`, map[string]string{"Content-Type": "text/plain"})
-	if w.Code != http.StatusUnsupportedMediaType {
-		t.Errorf("want 415, got %d: %s", w.Code, w.Body)
-	}
-}
-
-func TestWebhookRejectsBadJSON(t *testing.T) {
-	w := do(t, newTestServer(nil, nil), http.MethodPost, "/api/webhooks/nightly",
-		`{"params": [1,2,3]}`, map[string]string{"Content-Type": "application/json"})
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("want 400, got %d: %s", w.Code, w.Body)
-	}
-}
-
-func TestWebhookRejectsUnknownField(t *testing.T) {
-	w := do(t, newTestServer(nil, nil), http.MethodPost, "/api/webhooks/nightly",
-		`{"prams":{"a":"b"}}`, map[string]string{"Content-Type": "application/json"})
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("a misspelled field must not be silently ignored; got %d", w.Code)
-	}
-}
-
-func TestWebhookRejectsJunkParams(t *testing.T) {
-	w := do(t, newTestServer(nil, nil), http.MethodPost, "/api/webhooks/nightly",
-		`{"params":{"bad name":"x"}}`, map[string]string{"Content-Type": "application/json"})
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("want 400 for an invalid param name, got %d", w.Code)
-	}
-}
-
-// TestWebhookConflictWhenRunning: the caller did not start what it asked
-// for, and 202 with somebody else's run id would be a lie it acts on.
-func TestWebhookConflictWhenRunning(t *testing.T) {
-	backend := &stubBackend{triggerFn: func(string, string) (RunSummary, error) {
-		return RunSummary{}, wfengine.ErrRunInProgress
-	}}
-	w := do(t, newTestServer(backend, nil), http.MethodPost, "/api/webhooks/nightly",
-		`{}`, map[string]string{"Content-Type": "application/json"})
-	if w.Code != http.StatusConflict {
-		t.Errorf("want 409, got %d: %s", w.Code, w.Body)
-	}
-}
-
-// TestWebhookUnknownWorkflowDoesNotEnumerate: an open endpoint must not
-// double as a directory of what this machine runs.
-func TestWebhookUnknownWorkflowDoesNotEnumerate(t *testing.T) {
-	backend := &stubBackend{triggerFn: func(string, string) (RunSummary, error) {
-		return RunSummary{}, errors.New("unknown workflow: nosuch (known: ci:payroll, ci:backups)")
-	}}
-	// The engine's real error is wrapped; the handler matches on the
-	// sentinel, so use it here.
-	backend.triggerFn = func(string, string) (RunSummary, error) {
-		return RunSummary{}, wfengine.ErrUnknownWorkflow
-	}
-
-	w := do(t, newTestServer(backend, nil), http.MethodPost, "/api/webhooks/nosuch",
-		`{}`, map[string]string{"Content-Type": "application/json"})
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("want 404, got %d", w.Code)
-	}
-	for _, leak := range []string{"payroll", "backups", "known:"} {
-		if strings.Contains(w.Body.String(), leak) {
-			t.Errorf("404 must not enumerate workflows, leaked %q: %s", leak, w.Body)
-		}
-	}
-}
-
-func TestWebhookRateLimit(t *testing.T) {
-	s := newTestServer(nil, nil)
-	for i := 0; i < rateBurst; i++ {
-		w := do(t, s, http.MethodPost, "/api/webhooks/hot", `{}`, map[string]string{"Content-Type": "application/json"})
-		if w.Code != http.StatusAccepted {
-			t.Fatalf("request %d: want 202, got %d", i+1, w.Code)
-		}
-	}
-	w := do(t, s, http.MethodPost, "/api/webhooks/hot", `{}`, map[string]string{"Content-Type": "application/json"})
-	if w.Code != http.StatusTooManyRequests {
-		t.Errorf("request %d: want 429, got %d", rateBurst+1, w.Code)
-	}
-
-	// A different workflow has its own budget.
-	other := do(t, s, http.MethodPost, "/api/webhooks/cool", `{}`, map[string]string{"Content-Type": "application/json"})
-	if other.Code != http.StatusAccepted {
-		t.Errorf("the limit is per workflow; got %d", other.Code)
-	}
-}
-
-func TestRateLimiterForgetsOldAttempts(t *testing.T) {
-	l := newRateLimiter()
-	now := time.Now()
-	l.now = func() time.Time { return now }
-
-	for i := 0; i < rateBurst; i++ {
-		if !l.allow("x") {
-			t.Fatalf("attempt %d should be within budget", i+1)
-		}
-	}
-	if l.allow("x") {
-		t.Fatal("budget should be exhausted")
-	}
-
-	now = now.Add(rateWindow + time.Second)
-	if !l.allow("x") {
-		t.Error("the window should have rolled")
-	}
-}
-
 // --- routing ---------------------------------------------------------
 
 func TestRoutingTable(t *testing.T) {
@@ -430,7 +272,7 @@ func TestRoutingTable(t *testing.T) {
 		{http.MethodGet, "/api/workflows/runs", http.StatusOK},
 		{http.MethodGet, "/api/workflows/runs/abc", http.StatusNotFound},
 		{http.MethodGet, "/nope", http.StatusNotFound},
-		{http.MethodGet, "/api/webhooks/x", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/webhooks/x", http.StatusNotFound},
 		// No task-mutating route exists, deliberately.
 		{http.MethodPost, "/api/tasks", http.StatusMethodNotAllowed},
 		{http.MethodPost, "/api/tasks/nightly/restart", http.StatusNotFound},

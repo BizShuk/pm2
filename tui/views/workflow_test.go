@@ -21,8 +21,10 @@ func sampleWorkflows() []workflow.Status {
 				Timeout:   "30m",
 				Stages: []workflow.Stage{
 					{Name: "unit", Script: "npm", Args: []string{"test"}},
-					{Name: "bounce", Task: "Local:API"},
-					{Name: "chain", Workflow: "ci:publish"},
+					{Name: "deploy", Subtasks: []workflow.Stage{
+						{Name: "bounce", Script: "./bounce.sh", DependsOn: []string{}},
+						{Name: "publish", Script: "./publish.sh", DependsOn: []string{}},
+					}},
 				},
 			},
 			LastStatus: runhistory.StatusSuccess,
@@ -90,7 +92,7 @@ func TestRightPaneShowsWorkflowDetailAndRunLog(t *testing.T) {
 	ctx := ViewContext{Workflows: []workflow.Status{wf}, Logs: []string{"[fetch] hello"}}
 
 	out := RenderRightPane(ctx, 80, 50)
-	for _, want := range []string{"WORKFLOW — NIGHTLY", "STAGES", "fetch", "RUN " + strings.ToUpper(wf.RunID), "[fetch] hello"} {
+	for _, want := range []string{"TASK — NIGHTLY", "SUBTASKS", "fetch", "RUN " + strings.ToUpper(wf.RunID), "[fetch] hello"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("right pane missing %q:\n%s", want, out)
 		}
@@ -117,23 +119,19 @@ func TestWorkflowLogTitleExplainsAMissingLog(t *testing.T) {
 	}
 }
 
-// TestWorkflowDetailListsStagesInOrder is the pane's whole purpose: a
-// workflow's identity is the sequence it runs.
-func TestWorkflowDetailListsStagesInOrder(t *testing.T) {
-	out := RenderWorkflowDetail(sampleWorkflows()[0], 70, false, 0)
+// TestWorkflowDetailListsSubtasksInOrder is the pane's whole purpose: a
+// task's identity is the subtasks it runs, every depth listed by full
+// name with the dependencies the run sees.
+func TestWorkflowDetailListsSubtasksInOrder(t *testing.T) {
+	out := RenderWorkflowDetail(sampleWorkflows()[0], 90, false, 0)
 
-	for _, want := range []string{"1.", "unit", "npm test", "2.", "bounce", "Local:API", "3.", "ci:publish"} {
+	for _, want := range []string{"1.", "unit", "npm test", "2.", "deploy/bounce", "3.", "deploy/publish", "← [unit]"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("workflow detail missing %q:\n%s", want, out)
+			t.Errorf("task detail missing %q:\n%s", want, out)
 		}
 	}
-	for _, kind := range []string{"script", "task", "workflow"} {
-		if !strings.Contains(out, kind) {
-			t.Errorf("workflow detail missing stage kind %q:\n%s", kind, out)
-		}
-	}
-	if i, j := strings.Index(out, "unit"), strings.Index(out, "bounce"); i > j {
-		t.Errorf("stages rendered out of declaration order:\n%s", out)
+	if i, j := strings.Index(out, "unit"), strings.Index(out, "deploy/bounce"); i > j {
+		t.Errorf("subtasks rendered out of order:\n%s", out)
 	}
 }
 
@@ -154,13 +152,13 @@ func TestWorkflowDetailNamesTheTriggerWhenUnscheduled(t *testing.T) {
 // the keys a workflow row binds, and drops the task-only sort.
 func TestWorkflowFooterListsWorkflowActions(t *testing.T) {
 	out := RenderFooter(ViewContext{Width: 160, SortBy: "name", Workflows: sampleWorkflows()})
-	for _, want := range []string{"stages", "restart", "retry failed", "pause/resume", "delete", "navigate"} {
+	for _, want := range []string{"subtasks", "restart", "pause/resume", "delete", "navigate"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("workflow footer missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "sort") {
-		t.Errorf("workflow footer advertises sort:\n%s", out)
+	if strings.Contains(out, "sort") || strings.Contains(out, "retry") {
+		t.Errorf("task-with-subtasks footer advertises sort or retry:\n%s", out)
 	}
 }
 

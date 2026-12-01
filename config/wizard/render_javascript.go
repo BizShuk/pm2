@@ -12,37 +12,30 @@ import (
 const (
 	appIndent   = "        "
 	fieldIndent = "            "
-	stageIndent = "                "
-	stageField  = "                    "
 )
 
 func renderEcosystemJS(doc Ecosystem) string {
 	var output strings.Builder
 	output.WriteString("module.exports = {\n")
+	// One apps: list holds both kinds; a task with subtasks follows the
+	// script tasks, as `pm2 apply` registers them.
+	total := len(doc.Apps) + len(doc.Workflows)
 	output.WriteString("    apps: [\n")
 	for i, app := range doc.Apps {
 		writeAppJS(&output, appForRender(app))
-		if i < len(doc.Apps)-1 {
+		if i < total-1 {
+			output.WriteString(",")
+		}
+		output.WriteString("\n")
+	}
+	for i, wf := range doc.Workflows {
+		writeWorkflowJS(&output, workflowForRender(wf))
+		if len(doc.Apps)+i < total-1 {
 			output.WriteString(",")
 		}
 		output.WriteString("\n")
 	}
 	output.WriteString("    ],\n")
-
-	// The block is omitted entirely when there is nothing to declare: an
-	// empty `workflows: []` in every generated file would read as a
-	// feature the user has to opt out of.
-	if len(doc.Workflows) > 0 {
-		output.WriteString("    workflows: [\n")
-		for i, wf := range doc.Workflows {
-			writeWorkflowJS(&output, workflowForRender(wf))
-			if i < len(doc.Workflows)-1 {
-				output.WriteString(",")
-			}
-			output.WriteString("\n")
-		}
-		output.WriteString("    ],\n")
-	}
 
 	output.WriteString("};\n")
 	return output.String()
@@ -76,16 +69,12 @@ func writeAppJS(output *strings.Builder, app renderedApp) {
 }
 
 func writeWorkflowJS(output *strings.Builder, wf renderedWorkflow) {
-	fmt.Fprintf(output, "%s// %s:%s\n", appIndent, wf.Namespace, wf.Name)
+	fmt.Fprintf(output, "%s// %s (%s) — runs its subtasks\n", appIndent, wf.Name, wf.Namespace)
 
 	output.WriteString(appIndent + "{\n")
 	writeJSString(output, fieldIndent, "name", wf.Name)
 	writeJSString(output, fieldIndent, "namespace", wf.Namespace)
 	writeJSString(output, fieldIndent, "cron", wf.Cron)
-	writeJSString(output, fieldIndent, "cron_restart", wf.CronRestart)
-	if wf.MaxRestarts > 0 {
-		fmt.Fprintf(output, "%smax_restarts: %d,\n", fieldIndent, wf.MaxRestarts)
-	}
 	writeJSString(output, fieldIndent, "timeout", wf.Timeout)
 	writeJSString(output, fieldIndent, "cwd", wf.CWD)
 	if wf.Watch {
@@ -95,30 +84,38 @@ func writeWorkflowJS(output *strings.Builder, wf renderedWorkflow) {
 	if wf.Optional {
 		output.WriteString(fieldIndent + "optional: true,\n")
 	}
+	writeSubtasksJS(output, fieldIndent, wf.Subtasks)
+	output.WriteString(appIndent + "}")
+}
 
-	output.WriteString(fieldIndent + "stages: [\n")
-	for i, st := range wf.Stages {
-		output.WriteString(stageIndent + "{\n")
-		writeJSString(output, stageField, "name", st.Name)
-		writeJSString(output, stageField, "script", st.Script)
-		writeJSArgs(output, stageField, st.Args)
-		writeJSString(output, stageField, "task", st.Task)
-		writeJSString(output, stageField, "workflow", st.Workflow)
-		writeJSEnv(output, stageField, st.Env)
-		writeJSString(output, stageField, "cwd", st.CWD)
-		writeJSString(output, stageField, "timeout", st.Timeout)
-		writeJSStringList(output, stageField, "depends_on", st.DependsOn)
+// writeSubtasksJS writes a subtasks: list at indent, recursing into
+// groups one level deeper each time.
+func writeSubtasksJS(output *strings.Builder, indent string, stages []renderedStage) {
+	item := indent + "    "
+	field := item + "    "
+	output.WriteString(indent + "subtasks: [\n")
+	for i, st := range stages {
+		output.WriteString(item + "{\n")
+		writeJSString(output, field, "name", st.Name)
+		writeJSString(output, field, "script", st.Script)
+		writeJSArgs(output, field, st.Args)
+		writeJSEnv(output, field, st.Env)
+		writeJSString(output, field, "cwd", st.CWD)
+		writeJSString(output, field, "timeout", st.Timeout)
+		writeJSStringList(output, field, "depends_on", st.DependsOn)
 		if len(st.ContinueOnError) > 0 {
-			writeJSStringList(output, stageField, "continue_on_error", st.ContinueOnError)
+			writeJSStringList(output, field, "continue_on_error", st.ContinueOnError)
 		}
-		output.WriteString(stageIndent + "}")
-		if i < len(wf.Stages)-1 {
+		if len(st.Subtasks) > 0 {
+			writeSubtasksJS(output, field, st.Subtasks)
+		}
+		output.WriteString(item + "}")
+		if i < len(stages)-1 {
 			output.WriteString(",")
 		}
 		output.WriteString("\n")
 	}
-	output.WriteString(fieldIndent + "],\n")
-	output.WriteString(appIndent + "}")
+	output.WriteString(indent + "],\n")
 }
 
 // writeJSStringList writes nothing for nil and `[]` for an empty list,

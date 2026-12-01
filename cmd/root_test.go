@@ -196,28 +196,21 @@ func TestExecutePrintsVersionAliases(t *testing.T) {
 	}
 }
 
-// TestWorkflowCommandTree pins the command's shape: no short alias (the
-// alias table is the product's, not a pattern to extend), a verb
-// required, and all four subcommands attached.
-func TestWorkflowCommandTree(t *testing.T) {
-	found, _, err := Cmd.Find([]string{"workflow"})
-	if err != nil || found.Name() != "workflow" {
-		t.Fatalf("pm2 workflow not registered: %v", err)
+// TestTaskCommandTreeCoversSubtasks pins the merge: there is no
+// `pm2 workflow`; run history lives under `pm2 task`, and restart takes
+// --wait for a task with subtasks.
+func TestTaskCommandTreeCoversSubtasks(t *testing.T) {
+	if found, _, err := Cmd.Find([]string{"workflow"}); err == nil && found.Name() == "workflow" {
+		t.Error("pm2 workflow must be gone: every task verb lives under pm2 task")
 	}
-	if len(found.Aliases) != 0 {
-		t.Errorf("pm2 workflow must have no short alias, got %v", found.Aliases)
-	}
-	if found.RunE == nil {
-		t.Fatal("bare pm2 workflow must error rather than do nothing")
-	}
-	if err := found.RunE(found, nil); err == nil {
-		t.Error("bare pm2 workflow should demand a subcommand")
-	}
-
-	for _, sub := range []string{"list", "run", "runs", "show"} {
-		cmd, _, err := Cmd.Find([]string{"workflow", sub})
+	for _, sub := range []string{"runs", "show", "restart"} {
+		cmd, _, err := Cmd.Find([]string{"task", sub})
 		if err != nil || cmd.Name() != sub {
-			t.Errorf("pm2 workflow %s not attached: %v", sub, err)
+			t.Errorf("pm2 task %s not attached: %v", sub, err)
 		}
+	}
+	restart, _, _ := Cmd.Find([]string{"task", "restart"})
+	if restart.Flags().Lookup("wait") == nil {
+		t.Error("pm2 task restart must take --wait")
 	}
 }

@@ -10,24 +10,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
 	"github.com/bizshuk/pm2/workflow"
 )
 
-// fakeTasks stands in for the daemon's registry.
-type fakeTasks struct {
-	byRef map[string]process.AppConfig
-}
+// fakeTasks stands in for the daemon's registry: the script task keys
+// it holds.
+type fakeTasks map[string]bool
 
-func (f fakeTasks) LookupTask(ref string) (process.AppConfig, error) {
-	if cfg, ok := f.byRef[ref]; ok {
-		return cfg, nil
-	}
-	return process.AppConfig{}, fmt.Errorf("task %q not found", ref)
-}
+func (f fakeTasks) HasTaskKey(key string) bool { return f[key] }
 
-func newTestEngine(t *testing.T, tasks TaskLookup) (*Engine, string) {
+func newTestEngine(t *testing.T, tasks TaskKeys) (*Engine, string) {
 	t.Helper()
 	home := t.TempDir()
 	if tasks == nil {
@@ -258,52 +251,6 @@ func TestFailingStageRunsExactlyOnce(t *testing.T) {
 	}
 }
 
-// TestTaskStageIgnoresSupervisionFields: instances, cron, and
-// max_restarts describe how a task is supervised, which has no meaning
-// for a single execution.
-func TestTaskStageIgnoresSupervisionFields(t *testing.T) {
-	counter := filepath.Join(t.TempDir(), "count")
-	tasks := fakeTasks{byRef: map[string]process.AppConfig{
-		"worker": {
-			Name: "worker", Script: fmt.Sprintf("echo x >> %s; exit 1", counter),
-			Instances: 3, Cron: "@every 1s", CronRestart: "@every 1s",
-			MaxRestarts: 15, Watch: true, Paused: true,
-		},
-	}}
-	e, _ := newTestEngine(t, tasks)
-	mustRegister(t, e, script("viatask", workflow.Stage{Name: "run", Task: "worker"}))
-
-	run, err := e.Run("ci:viatask", runhistory.TriggerManual, true)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if run.Stages[0].ExitCode != 1 {
-		t.Errorf("exit code: want 1, got %d", run.Stages[0].ExitCode)
-	}
-
-	time.Sleep(300 * time.Millisecond)
-	data, _ := os.ReadFile(counter)
-	if got := strings.Count(string(data), "x"); got != 1 {
-		t.Errorf("a paused, cron-scheduled, 3-instance task must still run once: ran %d", got)
-	}
-	if n := e.scheduler.EntryCount(); n != 0 {
-		t.Errorf("a task stage must not arm a schedule, got %d entries", n)
-	}
-}
-
-func TestMissingTaskFailsTheStage(t *testing.T) {
-	e, _ := newTestEngine(t, fakeTasks{})
-	mustRegister(t, e, script("missing", workflow.Stage{Name: "run", Task: "nosuch"}))
-
-	run, err := e.Run("ci:missing", runhistory.TriggerManual, true)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if run.Status != runhistory.StatusFailed || !strings.Contains(run.Stages[0].Error, "nosuch") {
-		t.Errorf("want a failure naming the task, got %q / %q", run.Status, run.Stages[0].Error)
-	}
-}
-
 // TestSingleFlightRejectsExplicitTrigger: somebody is waiting for an
 // answer, so silence would be a lie.
 func TestSingleFlightRejectsExplicitTrigger(t *testing.T) {
@@ -314,9 +261,9 @@ func TestSingleFlightRejectsExplicitTrigger(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first Run: %v", err)
 	}
-	defer e.StopRun(first.ID)
+	defer e.Stop("ci:slow")
 
-	_, err = e.Run("ci:slow", runhistory.TriggerWebhook, false)
+	_, err = e.Run("ci:slow", runhistory.TriggerCron, false)
 	if !errors.Is(err, ErrRunInProgress) {
 		t.Fatalf("want ErrRunInProgress, got %v", err)
 	}
@@ -349,114 +296,22 @@ func TestCronFireSkipIsRecorded(t *testing.T) {
 		t.Errorf("trigger: want cron, got %q", recs[0].Trigger)
 	}
 
-	e.StopRun(first.ID)
+	_ = first
+	_ = e.Stop("ci:slow")
 }
 
-// TestRuntimeCycleGuard constructs the definition map directly so the
-// static check never sees the cycle — which is exactly the position the
-// engine is in when a workflow is registered from a second file.
-func TestRuntimeCycleGuard(t *testing.T) {
-	e, _ := newTestEngine(t, nil)
-
-	a := script("a", workflow.Stage{Name: "call", Workflow: "ci:b"})
-	b := script("b", workflow.Stage{Name: "call", Workflow: "ci:a"})
-	e.mu.Lock()
-	e.defs["ci:a"], e.defs["ci:b"] = a, b
-	e.mu.Unlock()
-
-	run, err := e.Run("ci:a", runhistory.TriggerManual, true)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if run.Status != runhistory.StatusFailed {
-		t.Fatalf("want the run to fail, got %q", run.Status)
-	}
-	if !strings.Contains(run.Error, "workflow cycle") {
-		t.Errorf("want a cycle error, got %q", run.Error)
-	}
-
-	e.mu.RLock()
-	left := len(e.inflight)
-	e.mu.RUnlock()
-	if left != 0 {
-		t.Errorf("a rejected cycle must not wedge the single-flight slot, %d left", left)
-	}
-}
-
-func TestNestingDepthCap(t *testing.T) {
-	e, _ := newTestEngine(t, nil)
-
-	// A chain of 10 distinct workflows: w1 -> w2 -> ... -> w10.
-	e.mu.Lock()
-	for i := 1; i <= 10; i++ {
-		name := fmt.Sprintf("w%d", i)
-		var stages []workflow.Stage
-		if i < 10 {
-			stages = []workflow.Stage{{Name: "next", Workflow: fmt.Sprintf("ci:w%d", i+1)}}
-		} else {
-			stages = []workflow.Stage{stage("leaf", "true")}
-		}
-		cfg := script(name, stages...)
-		e.defs[cfg.Key()] = cfg
-	}
-	e.mu.Unlock()
-
-	run, err := e.Run("ci:w1", runhistory.TriggerManual, true)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if run.Status != runhistory.StatusFailed || !strings.Contains(run.Error, "nesting depth") {
-		t.Errorf("want a depth-limit failure, got %q / %q", run.Status, run.Error)
-	}
-}
-
-func TestNestedRunLinksToParent(t *testing.T) {
-	e, home := newTestEngine(t, nil)
-	mustRegister(t, e,
-		script("parent", workflow.Stage{Name: "call", Workflow: "ci:child"}),
-		script("child", stage("work", "true")))
-
-	run, err := e.Run("ci:parent", runhistory.TriggerManual, true)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if run.Status != runhistory.StatusSuccess {
-		t.Fatalf("want success, got %q (%s)", run.Status, run.Error)
-	}
-
-	childID := run.Stages[0].ChildRunID
-	if childID == "" {
-		t.Fatal("parent stage must link to the child run")
-	}
-
-	child, ok, err := runhistory.NewStore(home).WorkflowRun(childID)
-	if err != nil || !ok {
-		t.Fatalf("child run not journaled: ok=%v err=%v", ok, err)
-	}
-	if child.ParentRunID != run.ID {
-		t.Errorf("child parent: want %s, got %s", run.ID, child.ParentRunID)
-	}
-	if child.Depth != 1 {
-		t.Errorf("child depth: want 1, got %d", child.Depth)
-	}
-	if child.Trigger != runhistory.TriggerNested {
-		t.Errorf("child trigger: want nested, got %q", child.Trigger)
-	}
-}
-
-func TestStopRunCancelsAndFreesTheSlot(t *testing.T) {
+func TestStopCancelsAndFreesTheSlot(t *testing.T) {
 	e, _ := newTestEngine(t, nil)
 	mustRegister(t, e, script("long", stage("wait", "sleep 60")))
 
-	run, err := e.Run("ci:long", runhistory.TriggerManual, false)
-	if err != nil {
+	if _, err := e.Run("ci:long", runhistory.TriggerManual, false); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	waitForPID(t, e)
 
 	start := time.Now()
-	if err := e.StopRun(run.ID); err != nil {
-		t.Fatalf("StopRun: %v", err)
+	if err := e.Stop("ci:long"); err != nil {
+		t.Fatalf("Stop: %v", err)
 	}
 	if elapsed := time.Since(start); elapsed > 8*time.Second {
 		t.Errorf("stop took %s; executor.Stop escalates within 5s", elapsed)
@@ -466,9 +321,7 @@ func TestStopRunCancelsAndFreesTheSlot(t *testing.T) {
 	if _, err := e.Run("ci:long", runhistory.TriggerManual, false); err != nil {
 		t.Fatalf("workflow must be runnable again after a stop: %v", err)
 	}
-	for _, r := range e.LiveRuns() {
-		e.StopRun(r.ID)
-	}
+	_ = e.Stop("ci:long")
 }
 
 // TestStageTimeoutKillsTheProcessGroup is what Setpgid plus
@@ -562,35 +415,6 @@ func TestStageOutputIsWrittenToItsLog(t *testing.T) {
 	}
 }
 
-func TestRegisterRejectsCyclesWithoutChangingAnything(t *testing.T) {
-	e, home := newTestEngine(t, nil)
-	mustRegister(t, e, script("safe", stage("work", "true")))
-
-	before, err := os.ReadFile(workflow.DumpPath(home))
-	if err != nil {
-		t.Fatalf("read dump: %v", err)
-	}
-
-	_, _, err = e.Register([]workflow.Config{
-		script("a", workflow.Stage{Name: "c", Workflow: "ci:b"}),
-		script("b", workflow.Stage{Name: "c", Workflow: "ci:a"}),
-	}, false)
-	if err == nil || !strings.Contains(err.Error(), "workflow cycle") {
-		t.Fatalf("want a cycle rejection, got %v", err)
-	}
-
-	after, err := os.ReadFile(workflow.DumpPath(home))
-	if err != nil {
-		t.Fatalf("read dump: %v", err)
-	}
-	if string(before) != string(after) {
-		t.Error("a rejected batch must leave the dump byte-identical")
-	}
-	if len(e.List()) != 1 {
-		t.Errorf("a rejected batch must register nothing, got %d workflows", len(e.List()))
-	}
-}
-
 func TestLoadRestoresDefinitionsAndArmsCron(t *testing.T) {
 	e, home := newTestEngine(t, nil)
 	cfg := script("scheduled", stage("work", "true"))
@@ -637,28 +461,15 @@ func TestDeleteRemovesDefinitionAndSchedule(t *testing.T) {
 	if n := e.scheduler.EntryCount(); n != 0 {
 		t.Errorf("schedule should be disarmed, got %d entries", n)
 	}
-	if err := e.Delete("ci:temp"); !errors.Is(err, ErrUnknownWorkflow) {
-		t.Errorf("deleting twice: want ErrUnknownWorkflow, got %v", err)
+	if err := e.Delete("ci:temp"); !errors.Is(err, ErrUnknownTask) {
+		t.Errorf("deleting twice: want ErrUnknownTask, got %v", err)
 	}
 }
 
-func TestRegisterWarnsAboutDanglingReference(t *testing.T) {
+func TestUnknownTaskRun(t *testing.T) {
 	e, _ := newTestEngine(t, nil)
-	_, warnings, err := e.Register([]workflow.Config{
-		script("caller", workflow.Stage{Name: "call", Workflow: "ci:elsewhere"}),
-	}, false)
-	if err != nil {
-		t.Fatalf("a dangling reference must not fail registration: %v", err)
-	}
-	if len(warnings) != 1 || !strings.Contains(warnings[0], "ci:elsewhere") {
-		t.Errorf("want a warning naming the missing target, got %v", warnings)
-	}
-}
-
-func TestUnknownWorkflowRun(t *testing.T) {
-	e, _ := newTestEngine(t, nil)
-	if _, err := e.Run("ci:nosuch", runhistory.TriggerManual, true); !errors.Is(err, ErrUnknownWorkflow) {
-		t.Errorf("want ErrUnknownWorkflow, got %v", err)
+	if _, err := e.Run("ci:nosuch", runhistory.TriggerManual, true); !errors.Is(err, ErrUnknownTask) {
+		t.Errorf("want ErrUnknownTask, got %v", err)
 	}
 }
 
@@ -695,26 +506,25 @@ func readPID(t *testing.T, path string) int {
 	return 0
 }
 
-// TestStopRunCancelsARunThatJustStarted pins the reason a run's context
+// TestStopCancelsARunThatJustStarted pins the reason a run's context
 // is created when it is claimed rather than when execute begins. A run
-// is reachable by StopRun the moment it holds the single-flight slot; a
-// cancel that was still a no-op at that point made StopRun silently do
+// is reachable by Stop the moment it holds the single-flight slot; a
+// cancel that was still a no-op at that point made Stop silently do
 // nothing and then block until the stage finished on its own.
-func TestStopRunCancelsARunThatJustStarted(t *testing.T) {
+func TestStopCancelsARunThatJustStarted(t *testing.T) {
 	e, _ := newTestEngine(t, nil)
 	mustRegister(t, e, script("instant", stage("wait", "sleep 60")))
 
-	run, err := e.Run("ci:instant", runhistory.TriggerManual, false)
-	if err != nil {
+	if _, err := e.Run("ci:instant", runhistory.TriggerManual, false); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 
 	start := time.Now()
-	if err := e.StopRun(run.ID); err != nil {
-		t.Fatalf("StopRun: %v", err)
+	if err := e.Stop("ci:instant"); err != nil {
+		t.Fatalf("Stop: %v", err)
 	}
 	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Fatalf("StopRun blocked for %s; it did not cancel the run", elapsed)
+		t.Fatalf("Stop blocked for %s; it did not cancel the run", elapsed)
 	}
 
 	final := e.List()
@@ -733,8 +543,8 @@ func TestCancelledRunIsJournaledAsCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if err := e.StopRun(run.ID); err != nil {
-		t.Fatalf("StopRun: %v", err)
+	if err := e.Stop("ci:stoppable/wait"); err != nil {
+		t.Fatalf("Stop on a subtask stops its run: %v", err)
 	}
 
 	rec, ok, err := runhistory.NewStore(home).WorkflowRun(run.ID)

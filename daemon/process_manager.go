@@ -22,6 +22,7 @@ import (
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
+	"github.com/bizshuk/pm2/workflow"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -120,8 +121,8 @@ func NewProcessManager(homeDir string) *ProcessManager {
 		startedAt:    time.Now(),
 		RestartDelay: 30 * time.Second,
 	}
-	// The engine reaches back for `task:` stage definitions through
-	// TaskLookup, so it is constructed with pm rather than holding a
+	// The engine asks the registry whether a key is taken through
+	// TaskKeys, so it is constructed with pm rather than holding a
 	// registry reference of its own.
 	pm.workflows = wfengine.New(homeDir, pm, history)
 	pm.workflows.SetOnStageFailure(pm.notifyStageFailure)
@@ -181,6 +182,12 @@ func (pm *ProcessManager) StartApp(req *model.AppStartReq) ([]process.ProcessInf
 		ns = process.DefaultNamespace
 	}
 
+	// Keys are unique across both kinds of task, so a full name always
+	// addresses one thing.
+	if pm.workflows.HasKey(ns + ":" + req.Name) {
+		return nil, fmt.Errorf("task %s:%s is a task with subtasks; delete it first or use a different name", ns, req.Name)
+	}
+
 	for i := 0; i < instances; i++ {
 		name := req.Name
 		if instances > 1 {
@@ -207,23 +214,42 @@ func (pm *ProcessManager) StartApp(req *model.AppStartReq) ([]process.ProcessInf
 	return infos, nil
 }
 
-// StopByName stops every process matching `name` (exact name, namespace,
-// or numeric ID per FindByTarget rules).
+// StopByName stops every task the target names (see splitTarget): a
+// script task's process, or a task with subtasks' run in flight — on a
+// subtask, the run that subtask belongs to.
 //
 // Satisfies network.Manager (CmdStop).
 func (pm *ProcessManager) StopByName(name string) error {
-	targets := pm.findProcesses(name)
-	if len(targets) == 0 {
-		return processNotFoundError(name)
+	refs, targets, err := pm.splitTarget(name)
+	if err != nil {
+		return err
 	}
-	for _, mp := range targets {
-		_ = pm.stopProcess(mp)
+	for _, ref := range refs {
+		if err := pm.workflows.Stop(ref); err != nil {
+			return err
+		}
 	}
-	pm.autoSave("stop")
+	if len(targets) > 0 {
+		for _, mp := range targets {
+			_ = pm.stopProcess(mp)
+		}
+		pm.autoSave("stop")
+	}
 	return nil
 }
 
-// RestartByName stops then re-launches every matching process.
+// RestartByName is RestartTask without waiting and without an ancestry.
+func (pm *ProcessManager) RestartByName(name string) error {
+	_, err := pm.RestartTask(name, false, nil)
+	return err
+}
+
+// RestartTask restarts every task the target names: a script task stops
+// and re-launches; a task with subtasks, or one of its subtasks, starts
+// a new run (see wfengine.Engine.Restart). With exactly one task with
+// subtasks addressed, that run is returned — and with wait, once it has
+// finished. chain is the ancestry a subtask process sent, which refuses
+// a restart looping back into its own run.
 //
 // This is the RPC entry point, so it persists the registry afterwards.
 // The internal restart paths (cron_restart firing, a file-watch trigger)
@@ -232,22 +258,41 @@ func (pm *ProcessManager) StopByName(name string) error {
 // dump.json with identical bytes once a minute.
 //
 // Satisfies network.Manager (CmdRestart).
-func (pm *ProcessManager) RestartByName(name string) error {
-	if err := pm.restartTargets(name, runhistory.TriggerRestart); err != nil {
-		return err
+func (pm *ProcessManager) RestartTask(name string, wait bool, chain []string) (*workflow.Run, error) {
+	refs, targets, err := pm.splitTarget(name)
+	if err != nil {
+		return nil, err
 	}
-	pm.autoSave("restart")
-	return nil
+	var single *workflow.Run
+	for _, ref := range refs {
+		run, err := pm.workflows.Restart(ref, wait && len(refs) == 1, chain...)
+		if err != nil {
+			return nil, err
+		}
+		if len(refs) == 1 {
+			single = &run
+		}
+	}
+	if len(targets) > 0 {
+		pm.restartProcesses(targets, runhistory.TriggerRestart)
+		pm.autoSave("restart")
+	}
+	return single, nil
 }
 
-// restartTargets is the shared body. trigger records why the relaunch
-// happened so the run journal can tell a user-requested restart from a
-// file-watch trigger from a cron reboot.
+// restartTargets is the internal restart body for script tasks. trigger
+// records why the relaunch happened so the run journal can tell a
+// user-requested restart from a file-watch trigger from a cron reboot.
 func (pm *ProcessManager) restartTargets(name, trigger string) error {
 	targets := pm.findProcesses(name)
 	if len(targets) == 0 {
 		return processNotFoundError(name)
 	}
+	pm.restartProcesses(targets, trigger)
+	return nil
+}
+
+func (pm *ProcessManager) restartProcesses(targets []*ManagedProcess, trigger string) {
 	for _, mp := range targets {
 		key := cronKey(mp.Info.Namespace, mp.Info.Name)
 		var (
@@ -267,19 +312,28 @@ func (pm *ProcessManager) restartTargets(name, trigger string) error {
 		_ = pm.stopProcess(mp)
 		_, _ = pm.launchProcessWith(pname, req, trigger)
 	}
-	return nil
 }
 
-// PauseByName suspends every matching process. A paused process has its
-// cron schedule removed (it will not fire) and any running instance is
-// stopped; its status becomes StatusPaused so callers can distinguish a
-// deliberately-suspended cron task from one merely idle between fires.
+// PauseByName suspends every task the target names. A paused script
+// task has its cron schedule removed (it will not fire) and any running
+// instance is stopped; its status becomes StatusPaused so callers can
+// distinguish a deliberately-suspended cron task from one merely idle
+// between fires. A task with subtasks is paused by the engine; a paused
+// subtask stays pending.
 //
 // Satisfies network.Manager (CmdPause).
 func (pm *ProcessManager) PauseByName(name string) error {
-	targets := pm.findProcesses(name)
+	refs, targets, err := pm.splitTarget(name)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if err := pm.workflows.Pause(ref); err != nil {
+			return err
+		}
+	}
 	if len(targets) == 0 {
-		return processNotFoundError(name)
+		return nil
 	}
 	for _, mp := range targets {
 		_ = pm.stopProcess(mp)
@@ -293,17 +347,25 @@ func (pm *ProcessManager) PauseByName(name string) error {
 	return nil
 }
 
-// ResumeByName reverses PauseByName for every matching process. It
-// re-launches through launchProcess, which re-registers the cron
-// schedule and returns a cron task to its idle StatusStopped state (or
-// a regular process to StatusOnline). Resuming a process that was not
+// ResumeByName reverses PauseByName for every task the target names. A
+// script task re-launches through launchProcess, which re-registers the
+// cron schedule and returns a cron task to its idle StatusStopped state
+// (or a regular process to StatusOnline). Resuming a task that was not
 // paused is a no-op that still succeeds, keeping the command idempotent.
 //
 // Satisfies network.Manager (CmdResume).
 func (pm *ProcessManager) ResumeByName(name string) error {
-	targets := pm.findProcesses(name)
+	refs, targets, err := pm.splitTarget(name)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if err := pm.workflows.Resume(ref); err != nil {
+			return err
+		}
+	}
 	if len(targets) == 0 {
-		return processNotFoundError(name)
+		return nil
 	}
 	for _, mp := range targets {
 		key := cronKey(mp.Info.Namespace, mp.Info.Name)
@@ -327,14 +389,23 @@ func (pm *ProcessManager) ResumeByName(name string) error {
 	return nil
 }
 
-// DeleteByName removes every matching process from the registry.
-// The process is stopped first; the registry entry is then removed.
+// DeleteByName removes every task the target names. A script task's
+// process is stopped first; a task with subtasks has its run in flight
+// stopped first. A subtask cannot be deleted — the engine refuses it.
 //
 // Satisfies network.Manager (CmdDelete).
 func (pm *ProcessManager) DeleteByName(name string) error {
-	targets := pm.findProcesses(name)
+	refs, targets, err := pm.splitTarget(name)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if err := pm.workflows.Delete(ref); err != nil {
+			return err
+		}
+	}
 	if len(targets) == 0 {
-		return processNotFoundError(name)
+		return nil
 	}
 	for _, mp := range targets {
 		_ = pm.stopProcess(mp)
@@ -405,6 +476,9 @@ func (pm *ProcessManager) KillAll() {
 	for _, mp := range pm.findProcesses("all") {
 		_ = pm.stopProcess(mp)
 	}
+	// Cancels every run of a task with subtasks and waits for each to
+	// journal as cancelled, for the same reason as the wait below.
+	pm.workflows.Close()
 	// The runs this kill just ended are finished runs, and the journal
 	// records what finished. Returning before their records land would
 	// lose them to the os.Exit the dispatcher schedules ~150 ms later —

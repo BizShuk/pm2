@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -43,23 +44,36 @@ func (s *Store) RecentTasks(q Query) ([]TaskRecord, error) {
 	})
 }
 
-// RecentWorkflows returns finished workflow records, newest first.
+// RecentWorkflows returns finished runs of tasks with subtasks, newest
+// first, each with its subtask lines folded back into Stages.
 func (s *Store) RecentWorkflows(q Query) ([]WorkflowRecord, error) {
-	return scan(WorkflowsDir(s.root), q.limit(), func(r WorkflowRecord) bool {
+	keep := func(r WorkflowRecord) bool {
 		return matchName(q.Name, r.Namespace, r.Name) && matchStatus(q.Status, r.Status)
-	})
+	}
+	var out []WorkflowRecord
+	for _, path := range dayFiles(WorkflowsDir(s.root)) {
+		recs, err := scanWorkflowFile(path, q.limit()-len(out), keep)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, recs...)
+		if len(out) >= q.limit() {
+			break
+		}
+	}
+	return out, nil
 }
 
-// WorkflowRun looks up one run by ID. A run ID carries its own date, so
-// the ordinary case opens exactly one day file; an identifier from some
-// other source falls back to scanning the directory.
+// WorkflowRun looks up one run by ID. A run ID carries its own date and
+// every line of a run is written to that day's file, so the ordinary
+// case opens exactly one file; an identifier from some other source
+// falls back to scanning the directory.
 func (s *Store) WorkflowRun(runID string) (WorkflowRecord, bool, error) {
+	keep := func(r WorkflowRecord) bool { return r.RunID == runID }
 	dir := WorkflowsDir(s.root)
 
 	if day, ok := dayOfRunID(runID); ok {
-		recs, err := scanFile(filepath.Join(dir, day+".jsonl"), 1, func(r WorkflowRecord) bool {
-			return r.RunID == runID
-		})
+		recs, err := scanWorkflowFile(filepath.Join(dir, day+".jsonl"), 1, keep)
 		if err != nil {
 			return WorkflowRecord{}, false, err
 		}
@@ -67,15 +81,90 @@ func (s *Store) WorkflowRun(runID string) (WorkflowRecord, bool, error) {
 			return recs[0], true, nil
 		}
 	}
-
-	recs, err := scan(dir, 1, func(r WorkflowRecord) bool { return r.RunID == runID })
-	if err != nil || len(recs) == 0 {
-		return WorkflowRecord{}, false, err
+	for _, path := range dayFiles(dir) {
+		recs, err := scanWorkflowFile(path, 1, keep)
+		if err != nil {
+			return WorkflowRecord{}, false, err
+		}
+		if len(recs) > 0 {
+			return recs[0], true, nil
+		}
 	}
-	return recs[0], true, nil
+	return WorkflowRecord{}, false, nil
 }
 
-// StageLogPath names the file a workflow stage's output was written to.
+// scanWorkflowFile reads one day file and returns up to limit matching
+// summaries, newest first, each carrying the subtask lines of its run in
+// flattened order.
+func scanWorkflowFile(path string, limit int, keep func(WorkflowRecord) bool) ([]WorkflowRecord, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	data, err := readTail(path, maxScanBytes)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+
+	var (
+		summaries []WorkflowRecord
+		stages    = map[string][]StageRecord{}
+	)
+	for _, raw := range bytes.Split(data, []byte{'\n'}) {
+		line := bytes.TrimSpace(raw)
+		if len(line) == 0 {
+			continue
+		}
+		var head struct {
+			Kind string `json:"kind"`
+		}
+		if err := json.Unmarshal(line, &head); err != nil {
+			continue
+		}
+		switch head.Kind {
+		case KindSubtask:
+			var st subtaskLine
+			if err := json.Unmarshal(line, &st); err == nil {
+				stages[st.RunID] = append(stages[st.RunID], st.StageRecord)
+			}
+		case KindWorkflow:
+			var rec WorkflowRecord
+			if err := json.Unmarshal(line, &rec); err == nil {
+				summaries = append(summaries, rec)
+			}
+		}
+	}
+
+	out := make([]WorkflowRecord, 0, limit)
+	for i := len(summaries) - 1; i >= 0 && len(out) < limit; i-- {
+		rec := summaries[i]
+		if !keep(rec) {
+			continue
+		}
+		rec.Stages = foldStages(stages[rec.RunID])
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// foldStages orders a run's subtask lines by flattened index. A subtask
+// written twice keeps its last line.
+func foldStages(lines []StageRecord) []StageRecord {
+	byIndex := make(map[int]StageRecord, len(lines))
+	for _, st := range lines {
+		byIndex[st.Index] = st
+	}
+	out := make([]StageRecord, 0, len(byIndex))
+	for _, st := range byIndex {
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Index < out[j].Index })
+	return out
+}
+
+// StageLogPath names the file a subtask's output was written to.
 func (s *Store) StageLogPath(workflow, runID, stage string) string {
 	return filepath.Join(WorkflowLogsDir(s.root), stageLogName(workflow, runID, stage))
 }
@@ -98,8 +187,15 @@ func RunLogName(workflow, runID string) string {
 	return safeComponent(workflow) + "." + runID + ".log"
 }
 
+// stageLogName joins a subtask's path components with "." — "test/unit"
+// becomes "test.unit" — so a nested subtask's log stays a flat file in
+// the workflow log directory.
 func stageLogName(workflow, runID, stage string) string {
-	return safeComponent(workflow) + "." + runID + "." + safeComponent(stage) + ".log"
+	parts := strings.Split(stage, "/")
+	for i, p := range parts {
+		parts[i] = safeComponent(p)
+	}
+	return safeComponent(workflow) + "." + runID + "." + strings.Join(parts, ".") + ".log"
 }
 
 // safeComponent keeps a user-supplied name from steering a path out of

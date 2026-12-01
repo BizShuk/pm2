@@ -30,9 +30,8 @@ func RenderFooter(ctx ViewContext) string {
 		keys = [][2]string{
 			{"↑↓ / jk", "navigate"},
 			{"←/→", "namespace"},
-			{"⏎", "stages"},
+			{"⏎", "subtasks"},
 			{"r", "restart"},
-			{"t", "retry failed"},
 			{"p", "pause/resume"},
 			{"d", "delete"},
 			{"q", "quit"},
@@ -40,11 +39,10 @@ func RenderFooter(ctx ViewContext) string {
 	}
 	if onWorkflow && ctx.StageFocus {
 		keys = [][2]string{
-			{"↑↓ / jk", "stage"},
-			{"esc", "workflow"},
-			{"r", "restart stage + downstream"},
-			{"t", "retry failed"},
-			{"p", "pause/resume stage"},
+			{"↑↓ / jk", "subtask"},
+			{"esc", "task"},
+			{"r", "restart subtask + downstream"},
+			{"p", "pause/resume subtask"},
 			{"q", "quit"},
 		}
 	}

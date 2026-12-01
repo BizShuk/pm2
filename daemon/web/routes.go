@@ -6,9 +6,9 @@ import "net/http"
 // patterns cover the entire surface, so this server needs no router
 // dependency — the point of the Dependencies table staying unchanged.
 //
-// There is deliberately no task-mutating route. The webhook carries the
-// risk the product asked for; adding restart or delete would let any
-// reachable host stop the user's services, which nobody asked for.
+// There is deliberately no mutating route: the dashboard is read-only.
+// Adding restart or delete would let any reachable host stop the user's
+// services, which nobody asked for.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
@@ -28,12 +28,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/workflows", s.handleWorkflows)
 	mux.HandleFunc("GET /api/workflows/runs", s.handleWorkflowRuns)
 	mux.HandleFunc("GET /api/workflows/runs/{runID}", s.handleWorkflowRun)
-	mux.HandleFunc("GET /api/workflows/runs/{runID}/logs/{stage}", s.handleStageLog)
+	// {stage...}: a subtask's full name ("test/unit") contains slashes.
+	mux.HandleFunc("GET /api/workflows/runs/{runID}/logs/{stage...}", s.handleStageLog)
 
-	mux.HandleFunc("POST /api/webhooks/{workflow}", s.handleWebhook)
-
-	// Every route goes through the guard, not just the webhook: the read
-	// endpoints expose the task table, its configuration, and the run
-	// history, which a page on another origin has no business pulling.
+	// Every route goes through the guard: the read endpoints expose the
+	// task table, its configuration, and the run history, which a page on
+	// another origin has no business pulling.
 	return s.guard(mux)
 }

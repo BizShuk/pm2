@@ -50,7 +50,7 @@ func renderWorkflowRow(wf workflow.Status, nameW, w int, selected bool) string {
 // stage at stageSel is highlighted — it is what the stage-layer keys act
 // on, and whose log the tail below shows.
 func RenderWorkflowDetail(wf workflow.Status, w int, stageFocus bool, stageSel int) string {
-	hdr := secHeader(fmt.Sprintf("workflow — %s", wf.Name), w)
+	hdr := secHeader(fmt.Sprintf("task — %s", wf.Name), w)
 	kst := lipgloss.NewStyle().Foreground(theme.Muted).Width(18)
 
 	type row struct{ k, v, sty string }
@@ -59,12 +59,10 @@ func RenderWorkflowDetail(wf workflow.Status, w int, stageFocus bool, stageSel i
 		{"namespace", CropRight(wf.Namespace, w-21), ""},
 		{"status", workflowState(wf), "state"},
 		{"version", CropRight(process.VersionOrDash(wf.Version), w-21), ""},
-		{"restarts", fmt.Sprintf("%d / %d max", wf.Restarts, wf.MaxRestarts), ""},
 		{"cron", Crop(workflowTrigger(wf), w-21), "cron"},
 		{"cron next", Crop(workflowNext(wf, wf.Cron), w-21), "cron"},
-		{"cron_restart", Crop(cronExpr(wf.CronRestart), w-21), "cron"},
-		{"cron_restart next", Crop(workflowNext(wf, wf.CronRestart), w-21), "cron"},
 		{"watching", CropRight(formatWatching(wf.Watch), w-21), "watching"},
+		{"optional", CropRight(fmt.Sprintf("%v", wf.Optional), w-21), ""},
 		{"timeout", Crop(dashIfEmpty(wf.Timeout), w-21), ""},
 		{"last run", Crop(workflowLastRun(wf), w-21), ""},
 		{"run id", Crop(dashIfEmpty(wf.RunID), w-21), ""},
@@ -93,23 +91,26 @@ func RenderWorkflowDetail(wf workflow.Status, w int, stageFocus bool, stageSel i
 		lines = append(lines, lipgloss.NewStyle().Width(w).Padding(0, 1).Render(kst.Render(r.k)+" "+val))
 	}
 
-	lines = append(lines, secHeader("stages", w))
-	if len(wf.Stages) == 0 {
+	subs := wf.Subtasks()
+	lines = append(lines, secHeader("subtasks", w))
+	if len(subs) == 0 {
 		lines = append(lines, lipgloss.NewStyle().Width(w).Padding(0, 1).Foreground(theme.Muted).
 			Render("none declared"))
 	}
-	for i, stage := range wf.Stages {
+	for i, stage := range subs {
 		numSt := lipgloss.NewStyle().Foreground(theme.Muted).Width(4)
-		kindSt := lipgloss.NewStyle().Foreground(theme.Cron).Width(9)
 		state := stageState(wf, stage)
 		stateSt := lipgloss.NewStyle().Foreground(stageColour(state)).Width(10)
 		target := stageTarget(stage)
-		// Only an explicit depends_on is shown: the implicit
-		// previous-stage dependency is what the numbering already says.
-		if stage.DependsOn != nil {
+		// Dependencies are shown by full name, as the flattened run sees
+		// them: a dependency on a group is a dependency on its subtasks.
+		if len(stage.DependsOn) > 0 {
 			target += " ← [" + strings.Join(stage.DependsOn, ", ") + "]"
 		}
-		body := CropRight(target, max(w-28, 5))
+		if len(stage.ContinueOnError) > 0 {
+			target += " tolerates [" + strings.Join(stage.ContinueOnError, ", ") + "]"
+		}
+		body := CropRight(target, max(w-19, 5))
 		row := lipgloss.NewStyle().Width(w).Padding(0, 1)
 		if stageFocus && i == stageSel {
 			row = row.Background(theme.SelBg)
@@ -117,7 +118,6 @@ func RenderWorkflowDetail(wf workflow.Status, w int, stageFocus bool, stageSel i
 		lines = append(lines, row.Render(
 			numSt.Render(fmt.Sprintf("%d.", i+1))+
 				stateSt.Render(state)+
-				kindSt.Render(string(stage.Kind()))+
 				lipgloss.NewStyle().Foreground(theme.Text).Render(body)))
 	}
 	return hdr + "\n" + strings.Join(lines, "\n")
@@ -131,14 +131,15 @@ func workflowLogTitle(wf workflow.Status, stageFocus bool, stageSel int) (title,
 	if wf.RunID == "" {
 		return wf.Name, "(never run)"
 	}
-	if !stageFocus || stageSel >= len(wf.Stages) {
+	subs := wf.Subtasks()
+	if !stageFocus || stageSel >= len(subs) {
 		return wf.Name + " · run " + wf.RunID, "(no log entries)"
 	}
-	stage := wf.Stages[stageSel].Name
+	stage := subs[stageSel].Name
 	title = wf.Name + " › " + stage
 	if wf.StageLogs[stage] == "" {
-		// Carried over by a retry, or never reached in this run.
-		return title, fmt.Sprintf("(stage did not execute in run %s)", wf.RunID)
+		// Carried over by a restart, or never reached in this run.
+		return title, fmt.Sprintf("(subtask did not execute in run %s)", wf.RunID)
 	}
 	return title, "(no log entries)"
 }
@@ -208,10 +209,10 @@ func workflowDot(wf workflow.Status) string {
 	return lipgloss.NewStyle().Foreground(workflowColour(wf)).Render("●")
 }
 
-// workflowTrigger says how this workflow starts on its own. A workflow
-// with no cron is not misconfigured — it waits for `pm2 workflow run`, a
-// webhook, or another workflow — so the field names that instead of
-// showing an empty schedule.
+// workflowTrigger says how this task starts on its own. A task with
+// subtasks and no cron is not misconfigured — it waits for
+// `pm2 task restart` — so the field names that instead of showing an
+// empty schedule.
 func workflowTrigger(wf workflow.Status) string {
 	if wf.Cron == "" {
 		return "on trigger"
@@ -241,14 +242,11 @@ func workflowLastRun(wf workflow.Status) string {
 }
 
 func stageTarget(stage workflow.Stage) string {
-	if stage.Kind() == workflow.StageScript {
-		script := stage.Script
-		if len(stage.Args) > 0 {
-			script += " " + strings.Join(stage.Args, " ")
-		}
-		return fmt.Sprintf("%s — %s", stage.Name, script)
+	script := stage.Script
+	if len(stage.Args) > 0 {
+		script += " " + strings.Join(stage.Args, " ")
 	}
-	return fmt.Sprintf("%s — %s", stage.Name, stage.Ref())
+	return fmt.Sprintf("%s — %s", stage.Name, script)
 }
 
 func dashIfEmpty(s string) string {

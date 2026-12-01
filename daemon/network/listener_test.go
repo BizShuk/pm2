@@ -21,7 +21,6 @@ func (pingManager) StartApp(_ *model.AppStartReq) ([]process.ProcessInfo, error)
 	return nil, nil
 }
 func (pingManager) StopByName(_ string) error      { return nil }
-func (pingManager) RestartByName(_ string) error   { return nil }
 func (pingManager) PauseByName(_ string) error     { return nil }
 func (pingManager) ResumeByName(_ string) error    { return nil }
 func (pingManager) DeleteByName(_ string) error    { return nil }
@@ -36,24 +35,9 @@ func (pingManager) RegisterWorkflows(_ []workflow.Config, _ bool) ([]string, []s
 	return nil, nil, nil
 }
 func (pingManager) ListWorkflows() []workflow.Status { return nil }
-func (pingManager) RunWorkflow(_, _ string, _ bool, _ []string) (workflow.Run, error) {
-	return workflow.Run{}, nil
+func (pingManager) RestartTask(_ string, _ bool, _ []string) (*workflow.Run, error) {
+	return nil, nil
 }
-func (pingManager) DeleteWorkflow(_ string) error  { return nil }
-func (pingManager) StopWorkflowRun(_ string) error { return nil }
-func (pingManager) RestartWorkflow(_ string, _ bool, _ []string) (workflow.Run, error) {
-	return workflow.Run{}, nil
-}
-func (pingManager) RetryWorkflow(_ string, _ bool, _ []string) (workflow.Run, error) {
-	return workflow.Run{}, nil
-}
-func (pingManager) PauseWorkflow(_ string) error  { return nil }
-func (pingManager) ResumeWorkflow(_ string) error { return nil }
-func (pingManager) RestartStage(_, _ string, _ bool, _ []string) (workflow.Run, error) {
-	return workflow.Run{}, nil
-}
-func (pingManager) PauseStage(_, _ string) error  { return nil }
-func (pingManager) ResumeStage(_, _ string) error { return nil }
 
 // TestListenRefusesSecondDaemon is the regression guard for the
 // split-brain bug: two daemons ran against one ~/.pm2 because Listen

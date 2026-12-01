@@ -50,7 +50,6 @@ type Backend interface {
 	DaemonStatus() process.DaemonInfo
 	ListWorkflows() []WorkflowSummary
 	ActiveRuns() []RunSummary
-	TriggerWorkflow(name, trigger string) (RunSummary, error)
 	SubscribeLogs(tasks []string, stream string) LogSubscription
 }
 

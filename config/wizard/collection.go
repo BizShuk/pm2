@@ -22,10 +22,9 @@ func collectAnswers(input io.Reader, output io.Writer) (Ecosystem, error) {
 	}
 	doc.Apps = apps
 
-	// Workflows are collected after the apps, in the same order the
-	// daemon registers them: a task stage picks from the apps this file
-	// declares, so asking first would leave the picker empty.
-	doc.Workflows, err = collectWorkflows(reader, output, doc)
+	// Tasks with subtasks are collected after the script tasks, in the
+	// same order `pm2 apply` registers them.
+	doc.Workflows, err = collectWorkflows(reader, output)
 	if err != nil {
 		return doc, err
 	}
@@ -59,33 +58,28 @@ func collectApps(reader *bufio.Reader, output io.Writer) ([]process.AppConfig, e
 	return apps, nil
 }
 
-func collectWorkflows(
-	reader *bufio.Reader,
-	output io.Writer,
-	doc Ecosystem,
-) ([]workflow.Config, error) {
-	fmt.Fprintln(output, "\nA workflow runs stages in order and stops at the first failure.")
-	add, err := promptYesNo(reader, output, "Add a workflow?", false)
+func collectWorkflows(reader *bufio.Reader, output io.Writer) ([]workflow.Config, error) {
+	fmt.Fprintln(output, "\nA task with subtasks runs them in order, each once, and stops a branch at its first failure.")
+	add, err := promptYesNo(reader, output, "Add a task with subtasks?", false)
 	if err != nil || !add {
 		return nil, err
 	}
 
 	workflows := make([]workflow.Config, 0, 1)
 	for number := 1; number <= maxWorkflows; number++ {
-		fmt.Fprintf(output, "\n=== Workflow #%d ===\n", number)
-		wf, err := askOneWorkflow(reader, output, doc)
+		fmt.Fprintf(output, "\n=== Task with subtasks #%d ===\n", number)
+		wf, err := askOneWorkflow(reader, output)
 		if err != nil {
 			return nil, err
 		}
 		workflows = append(workflows, wf)
-		doc.Workflows = workflows
 		writeWorkflowSummary(output, number, wf)
 
 		if number == maxWorkflows {
-			fmt.Fprintf(output, "(reached max of %d workflows; stopping)\n", maxWorkflows)
+			fmt.Fprintf(output, "(reached max of %d tasks with subtasks; stopping)\n", maxWorkflows)
 			break
 		}
-		more, err := promptYesNo(reader, output, "Add another workflow?", false)
+		more, err := promptYesNo(reader, output, "Add another task with subtasks?", false)
 		if err != nil {
 			return nil, err
 		}
@@ -120,36 +114,10 @@ func writeWorkflowSummary(output io.Writer, number int, wf workflow.Config) {
 	}
 	fmt.Fprintf(
 		output,
-		"  -> workflow #%d: key=%s:%s stages=%d cron=%q timeout=%q\n",
-		number,
-		namespace,
-		wf.Name,
-		len(wf.Stages),
-		wf.Cron,
-		wf.Timeout,
+		"  -> task #%d: key=%s:%s subtasks=%d cron=%q timeout=%q\n",
+		number, namespace, wf.Name, len(wf.Stages), wf.Cron, wf.Timeout,
 	)
 	for i, st := range wf.Stages {
-		fmt.Fprintf(
-			output,
-			"     stage %d: name=%s kind=%s ref=%q\n",
-			i+1,
-			st.Name,
-			stageKindLabel(st),
-			stageTarget(st),
-		)
+		fmt.Fprintf(output, "     subtask %d: name=%s script=%q\n", i+1, st.Name, st.Script)
 	}
-}
-
-func stageKindLabel(st workflow.Stage) string {
-	if kind := st.Kind(); kind != "" {
-		return string(kind)
-	}
-	return "invalid"
-}
-
-func stageTarget(st workflow.Stage) string {
-	if st.Kind() == workflow.StageScript {
-		return st.Script
-	}
-	return st.Ref()
 }

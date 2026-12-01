@@ -1,6 +1,7 @@
 # ecosystem.config.js Format
 
-The file format `pm2 apply` reads: `apps:` (tasks) and `workflows:` (stage graphs).
+The file format `pm2 apply` reads: one `apps:` list, where every entry is a task —
+a script task (`script`) or a task with subtasks (`subtasks`).
 Commands and behaviour live in [../SKILL.md](../SKILL.md); annotated full examples are
 [ecosystem.config.js](ecosystem.config.js) and [hello-world-dag.config.js](hello-world-dag.config.js).
 
@@ -217,65 +218,55 @@ Background services that accept subcommands. Grouped under the `Agent` namespace
 
 Multiple apps in one config file. Each gets its own name, schedule, and lifecycle.
 
-## Workflows
+## Tasks with subtasks
 
-### Workflow fields
+An `apps:` entry with `subtasks` instead of `script` is a task with subtasks: a
+pure container that runs its subtasks by their dependencies, each exactly once.
+A subtask holds a `script` or further `subtasks` (a group). The old
+`workflows:` block is a load error.
 
-| Field | Type | Default | Description |
+### Field matrix
+
+A ✗ is a load error where it appears — the field could not take effect there,
+so it is never silently ignored.
+
+| Field | Script task | Task with subtasks | Subtask |
 | --- | --- | --- | --- |
-| `name` | string | — | Required; no filename to derive one from |
-| `namespace` | string | `"default"` | Same namespace space as apps; the monitor lists the workflow under it |
-| `stages` | object[] | — | At least one; started as their `depends_on` allow |
-| `cron` | string | `""` | Schedule; a fire while a run is in flight is recorded `skipped` |
-| `cron_restart` | string | `""` | Schedule that stops the run in flight and runs everything again |
-| `watch` | bool | `false` | Restart when a script stage's file (`./x`) changes; inline commands are not watched |
-| `max_restarts` | int | `0` | Auto-retry a failed run (failed stages only) after 30 s, up to N times in a row |
-| `optional` | bool | `false` | Register paused unless `--all` or `--with <name>` |
-| `env` | object | `{}` | Merged into every script stage, under the stage's own `env` |
-| `cwd` | string | ecosystem file directory | Default working directory for stages |
-| `timeout` | string | `""` | Go duration (`30m`); default ceiling for each stage |
+| `name` | required; `<Purpose> - <Frequency>` | required; `<Purpose> - <Frequency>` | default `subtask-N`; unique among siblings |
+| `namespace` | default `"default"` | default `"default"` | ✗ |
+| `script` | required | ✗ | required unless `subtasks` |
+| `subtasks` | — (makes it the other kind) | required, ≥ 1 | makes it a group; excludes `script` |
+| `args` | `[]` | ✗ | script subtask only |
+| `env` | merged over the inherited env | applied to every subtask | script subtask only; over the task's |
+| `cwd` | ecosystem file directory | ecosystem file directory | script subtask only; `""` = the task's |
+| `timeout` | ✗ | default ceiling per subtask | script subtask only; overrides the task's |
+| `depends_on` | ✗ | ✗ | sibling names; absent = previous sibling, `[]` = starts with its parent |
+| `continue_on_error` | ✗ | ✗ | its own dependencies whose failure it tolerates |
+| `paused` | runtime state | runtime state | runtime state; `false` when written |
+| `cron` | starts the script | starts a run | ✗ |
+| `watch` | restart on script change | restart when a script subtask's `./` file changes | ✗ |
+| `optional` | register paused unless selected | register paused unless selected | ✗ |
+| `instances` | `1` | ✗ | ✗ |
+| `cron_restart` | restarts the running process | ✗ | ✗ |
+| `max_restarts` | `15` | ✗ | ✗ |
 
-A workflow takes every task field that can apply to a graph of stages. Three
-cannot: `script` and `args` (the stages are the command) and `instances` (a
-workflow runs one run at a time). `max_restarts` defaults to `0`, not the
-task's `15`: a failed run was already reported, and retrying repeats its
-stages' side effects.
+Only a top-level script task is supervised. A subtask is a one-shot execution:
+no auto-restart, no schedule, no instances. No name may contain `/` — it joins
+a subtask to its parent in a full name (`ci:Build - Daily/test/unit`), which is
+how every `pm2 task` verb addresses a subtask. Keys are unique across both
+kinds of task.
 
-### Stage fields
+### Dependencies and subtask status
 
-Exactly one of `script`, `task`, or `workflow` per stage. Declaring none or
-several is a load error naming what it actually found.
-
-| Field | Applies to | Description |
-| --- | --- | --- |
-| `name` | all | Defaults to `stage-N` |
-| `script` + `args` + `env` + `cwd` | script stage | An inline command |
-| `task` | task stage | Run a registered task's command once |
-| `workflow` | workflow stage | Run another workflow inline and wait for it |
-| `timeout` | all | Overrides the workflow's |
-| `depends_on` | all | Stage names that must finish first. Absent = the previous stage; `[]` = root |
-| `continue_on_error` | all | List of this stage's dependencies whose failure it tolerates (it still runs) |
-
-`args`, `env`, and `cwd` on a task or workflow stage are a **load error**, not
-a field that quietly does nothing: a task stage runs the referenced task's own
-command and environment.
-
-A `task:` stage ignores `instances`, `cron`, `cron_restart`, `watch`,
-`max_restarts`, `paused`, and `optional` — those describe how a task is
-supervised, which has no meaning for a single execution. Pairing
-`optional: true` with a `task:` stage is the intended way to declare a task
-that only ever runs as part of a workflow.
-
-### Dependencies and stage status
-
-After every stage ends, a check round starts each `pending` stage whose
-dependencies are all satisfied: `success`, or `failed` when the waiting stage
-lists that dependency in its `continue_on_error`. Stages with nothing left to
-wait for run concurrently.
+After every subtask ends, a check round starts each `pending` subtask whose
+dependencies are all satisfied: `success`, or `failed` when the waiting
+subtask lists that dependency in its `continue_on_error`. Subtasks with nothing
+left to wait for run concurrently. The run ends when nothing is running and
+nothing pending can start.
 
 | Status | Meaning | Releases dependents |
 | --- | --- | --- |
-| `pending` | Not started; blocked by a failed dependency stays here | — |
+| `pending` | Not started; blocked by a dependency, or paused | — |
 | `running` | In flight (live view only) | — |
 | `success` | Exited 0 (finished) | yes |
 | `failed` | Non-zero exit, signal, timeout, launch error | only dependents listing it in `continue_on_error` |
@@ -285,94 +276,85 @@ wait for run concurrently.
 A -> B          A success → B runs;  A failed → B stays pending
 A -> B <- C     A, C start together; B starts only after both finished
 A -> B, A -> D  A failed; B has continue_on_error: ["A"] → B runs, D stays pending
+G{x, y} -> B    group G: B starts after x AND y; G's roots start when G's deps allow
 ```
 
-- No `depends_on` anywhere = the old linear behaviour: stop at first failure.
-- A failure blocks only its own downstream branch; unrelated stages carry on.
+- No `depends_on` anywhere = linear: each subtask waits for the one before it.
+- A failure blocks only its own downstream branch; unrelated subtasks carry on.
 - The decision is the dependent's: `continue_on_error` sits on the waiting
-  stage and names only its own dependencies (anything else is a load error).
-- The run is `success` only when every stage is `success`; a tolerated failure
-  still makes the run `failed`, and still sends that stage's Slack message.
-- Unknown name, self-dependency, repeated name, or a cycle is a load error.
-- Two concurrent stages calling the same child `workflow:` collide on single
-  flight; the second fails.
+  subtask and names only its own dependencies (anything else is a load error).
+  Naming a group tolerates a failure of any subtask in it; one inside it that
+  never ran still blocks.
+- The run is `success` only when every subtask is `success`. A tolerated
+  failure, or a subtask left `pending` because it (or a dependency) is paused,
+  makes the run `failed`. Each failed subtask sends its own Slack message.
+- Unknown name, self-dependency, repeated name, or a cycle among siblings is a
+  load error naming the subtask by full path.
 
-A runnable demo (two-way join, one failure tolerated by one dependent and
-blocking another, a hard failure blocking its branch, an independent root, and
-the implicit previous-stage dependency) is
-[references/hello-world-dag.config.js](hello-world-dag.config.js):
-`pm2 apply` it, then `pm2 workflow run local:hello-world --wait` (it also runs daily at 17:00).
+A runnable demo (a group joining two roots, one failure tolerated by one
+dependent and blocking another, a hard failure blocking its branch, an
+independent root, and the implicit previous-sibling dependency) is
+[hello-world-dag.config.js](hello-world-dag.config.js): `pm2 apply` it, then
+`pm2 task restart "local:Hello World - Daily" --wait` (it also runs daily at 17:00).
 
 ### Example
 
-Put a flow diagram comment above every workflow you write: `depends_on`,
-implicit previous-stage edges, and `continue_on_error` are hard to see in a
-flat stage list. Draw an arrow for "must finish before", mark a tolerated
-dependency with a dotted edge plus its `continue_on_error`, and note a nested
-`workflow:` stage by its key.
+Put a flow diagram comment above every task with subtasks: `depends_on`,
+implicit previous-sibling edges, groups, and `continue_on_error` are hard to
+see in a flat list. Draw an arrow for "must finish before", box a group, and
+mark a tolerated dependency with a dotted edge plus its `continue_on_error`.
 
-Write every stage in exactly three lines, listing **every** stage field even
-when it is empty or does not apply, so each stage reads as a complete record:
+Write every subtask in exactly three lines, listing **every** subtask field
+even when it is empty or does not apply, so each reads as a complete record:
 
-1. `name`, `script`, `task`, `workflow` — what runs; exactly one of the last
-   three is non-empty (`""` for the other two)
+1. `name`, `script`, `subtasks` — what runs; exactly one of `script` (a
+   command) or `subtasks` (a group) is non-empty
 2. `args`, `env`, `cwd`, `timeout` — how it runs; `[]` / `{}` / `""` when
-   unset. `args` and `env` must stay empty on a `task:` / `workflow:` stage
-   (non-empty is a load error); `cwd: ""` inherits the workflow's
-3. `depends_on`, `continue_on_error`, `paused` — when it runs; `depends_on: []`
-   = root, `depends_on: undefined` = the previous stage (only when that
-   default is the point)
+   unset, and always empty on a group (non-empty is a load error); `cwd: ""`
+   inherits the task's
+3. `depends_on`, `continue_on_error`, `paused` — when it runs;
+   `depends_on: []` = starts with its parent, `depends_on: undefined` = the
+   previous sibling (only when that default is the point)
+
+A group's own `subtasks` list nests inside its first line; its children
+follow the same three-line layout, indented one level.
 
 ```javascript
 module.exports = {
     apps: [
-        // Run unit test suite once on demand as a workflow stage.
-        { name: "Unit Tests - On Demand", script: "./scripts/test.sh", task: "", workflow: "",
-          args: [], env: {}, cwd: "", timeout: "",
-          depends_on: [], continue_on_error: [], paused: false }
-    ],
-    workflows: [
-        // ci:nightly  (cron 02:00; arrow = "must finish before")
+        // Nightly build: pull, test in parallel, ship even if lint fails.
         //
-        //   pull ──> test ──┐
-        //                   ├──> ship ══> workflow ci:deploy (push)
-        //   lint ┄┄┄┄┄┄┄┄┄┄┄┘
-        //          ┄ continue_on_error: ["lint"] → a failed lint does not block ship
+        //   pull ──> ┌ test ─────────┐ ──> ship
+        //            │ unit   lint   │      ┊ continue_on_error: ["test"]
+        //            └───────────────┘      → a failure inside test does not block ship
         {
-            name: "nightly",
+            name: "Nightly Build - Daily",
             namespace: "ci",
             cron: "0 2 * * *",
             timeout: "30m",
             env: { CI: "1" },
-            stages: [
-                // Inline command to fast-forward pull the latest code
-                { name: "pull", script: "./scripts/pull.sh", task: "", workflow: "",
+            subtasks: [
+                // Fast-forward pull the latest code
+                { name: "pull", script: "./scripts/pull.sh", subtasks: [],
                   args: ["--ff-only"], env: {}, cwd: "", timeout: "",
                   depends_on: [], continue_on_error: [], paused: false },
-                // Run the registered task once
-                { name: "test", script: "", task: "Unit Tests - On Demand", workflow: "",
+                // Group: unit and lint run side by side after pull
+                { name: "test", script: "", subtasks: [
+                    // Unit test suite
+                    { name: "unit", script: "go test ./...", subtasks: [],
+                      args: [], env: {}, cwd: "", timeout: "",
+                      depends_on: [], continue_on_error: [], paused: false },
+                    // Static analysis
+                    { name: "lint", script: "make lint", subtasks: [],
+                      args: [], env: {}, cwd: "", timeout: "",
+                      depends_on: [], continue_on_error: [], paused: false }
+                  ],
                   args: [], env: {}, cwd: "", timeout: "",
                   depends_on: ["pull"], continue_on_error: [], paused: false },
-                // Root, runs alongside "pull"
-                { name: "lint", script: "make lint", task: "", workflow: "",
-                  args: [], env: {}, cwd: "", timeout: "",
-                  depends_on: [], continue_on_error: [], paused: false },
-                // Join: run deployment workflow after "test" and "lint" ended;
-                // "ship" decides a failed "lint" does not stop it
-                { name: "ship", script: "", task: "", workflow: "ci:deploy",
-                  args: [], env: {}, cwd: "", timeout: "",
-                  depends_on: ["test", "lint"], continue_on_error: ["lint"], paused: false }
-            ]
-        },
-        // ci:deploy:  push
-        {
-            name: "deploy",
-            namespace: "ci",
-            stages: [
-                // Deploy application release artifacts
-                { name: "push", script: "./scripts/push.sh", task: "", workflow: "",
-                  args: [], env: {}, cwd: "", timeout: "",
-                  depends_on: [], continue_on_error: [], paused: false }
+                // Push the release once the whole test group ended
+                { name: "ship", script: "./scripts/push.sh", subtasks: [],
+                  args: [], env: {}, cwd: "", timeout: "10m",
+                  depends_on: ["test"], continue_on_error: ["test"], paused: false }
             ]
         }
     ]

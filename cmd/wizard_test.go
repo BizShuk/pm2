@@ -73,8 +73,8 @@ func resetCommandForTest(t *testing.T, command *cobra.Command) {
 
 func TestWizardPromptCopy(t *testing.T) {
 	for _, want := range []string{
-		"Prompts in order: namespace, name, script, args, instances, watch mode, env, cron schedule, cron restart, max restarts, cwd, optional, add another app, then an optional workflows block, then write to file.",
-		"each stage is a shell script, a registered task run once, or another workflow.",
+		"Prompts in order: namespace, name, script, args, instances, watch mode, env, cron schedule, cron restart, max restarts, cwd, optional, add another app, then optional tasks with subtasks, then write to file.",
+		"A task with subtasks runs each subtask once",
 		"Namespace choices: Agent, Backup, Local, Service, AutoP.",
 		"Generated names use uppercase NAMESPACE SCRIPT - NAME.",
 		"Enter r for a random daily time between 2am and 8am.",
@@ -480,9 +480,8 @@ func TestInstallMergesIntoExisting(t *testing.T) {
 func strconvQuote(s string) string { return fmt.Sprintf("%q", s) }
 
 // TestWizardEndToEndWorkflow drives the full CLI path — prompts to file
-// to config.Load — for a file whose workflow references the app the same
-// session declared. It is the check that the picker's key format and the
-// loader's expectation agree.
+// to config.Load — for a file holding a script task and a task with
+// subtasks in one apps: list.
 func TestWizardEndToEndWorkflow(t *testing.T) {
 	dir := t.TempDir()
 	stdin := strings.Join([]string{
@@ -499,31 +498,30 @@ func TestWizardEndToEndWorkflow(t *testing.T) {
 		"",          // cwd
 		"2",         // optional → no
 		"n",         // add another app? → no
-		"y",         // add a workflow? → yes
+		"y",         // add a task with subtasks? → yes
 		"ci",        // namespace
-		"nightly",   // name
+		"nightly",   // purpose
 		"0 3 * * *", // cron
-		"",          // cron restart
-		"",          // max retries
 		"",          // timeout
 		"",          // cwd
 		"",          // watch
 		"",          // env
-		"",          // optional → no
-		"1",         // stage type → script
-		"unit",      // stage name
+		"2",         // optional → no
+		"unit",      // subtask name
 		"make",      // script
 		"test",      // args
-		"",          // stage env
-		"",          // stage cwd
-		"",          // stage timeout
-		"y",         // add another stage? → yes
-		"2",         // stage type → task
-		"bounce",    // stage name
-		"1",         // task → the worker declared above
-		"",          // stage timeout
-		"n",         // add another stage? → no
-		"n",         // add another workflow? → no
+		"",          // subtask env
+		"",          // subtask cwd
+		"",          // subtask timeout
+		"y",         // add another subtask? → yes
+		"ship",      // subtask name
+		"./ship.sh", // script
+		"",          // args
+		"",          // subtask env
+		"",          // subtask cwd
+		"",          // subtask timeout
+		"n",         // add another subtask? → no
+		"n",         // add another task with subtasks? → no
 		"y",         // write to file → yes
 	}, "\n") + "\n"
 
@@ -532,8 +530,8 @@ func TestWizardEndToEndWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wizard: %v", err)
 	}
-	if !strings.Contains(got, `workflows: [`) {
-		t.Fatalf("generated file has no workflows block:\n%s", got)
+	if strings.Contains(got, `workflows:`) || !strings.Contains(got, `subtasks: [`) {
+		t.Fatalf("generated file must declare the task in apps: with subtasks:\n%s", got)
 	}
 
 	cfg, err := config.Load(filepath.Join(dir, "ecosystem.config.js"))
@@ -544,13 +542,10 @@ func TestWizardEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("expected 1 workflow, got %d\n%s", len(cfg.Workflows), got)
 	}
 	wf := cfg.Workflows[0]
-	if wf.Key() != "ci:nightly" || wf.Cron != "0 3 * * *" {
-		t.Errorf("workflow = %q cron %q, want ci:nightly at 0 3 * * *", wf.Key(), wf.Cron)
+	if wf.Key() != "ci:Nightly - Daily" || wf.Cron != "0 3 * * *" {
+		t.Errorf("task = %q cron %q, want ci:Nightly - Daily at 0 3 * * *", wf.Key(), wf.Cron)
 	}
-	if len(wf.Stages) != 2 {
-		t.Fatalf("expected 2 stages, got %d\n%s", len(wf.Stages), got)
-	}
-	if want := "Local:Worker - Always"; wf.Stages[1].Task != want {
-		t.Errorf("task stage = %q, want %q", wf.Stages[1].Task, want)
+	if len(wf.Stages) != 2 || wf.Stages[1].Name != "ship" {
+		t.Fatalf("expected subtasks unit, ship; got %+v\n%s", wf.Stages, got)
 	}
 }

@@ -46,7 +46,7 @@ func init() {
 func BindStartFlags(command *cobra.Command) {
 	command.Flags().BoolP("foreground", "f", false, "Run the daemon in the foreground (blocking)")
 	command.Flags().String("web-host", "", "Address the web dashboard binds to (default "+web.DefaultHost+")")
-	command.Flags().Int("web-port", -1, "Port for the web dashboard and webhook; 0 disables it (default "+strconv.Itoa(web.DefaultPort)+")")
+	command.Flags().Int("web-port", -1, "Port for the web dashboard; 0 disables it (default "+strconv.Itoa(web.DefaultPort)+")")
 	command.Flags().String("remote-host", "", "Address the remote-control TCP socket binds to (default "+daemonremote.DefaultHost+")")
 	command.Flags().Int("remote-port", -1, "Port for the remote-control TCP socket; 0 disables it (recommended "+strconv.Itoa(daemonremote.DefaultPort)+")")
 }

@@ -25,12 +25,12 @@ const (
 	StatusSkipped   Status = "skipped"
 	StatusCancelled Status = "cancelled"
 
-	// StatusPending and StatusRunning only ever describe a workflow
-	// stage. Pending is a stage whose dependencies have not all finished
-	// — including one that never will because a dependency failed — and
-	// it is what a finished run records for every stage it never
-	// started. Running exists only in a live run; the journal holds
-	// finished runs, so it never reaches disk.
+	// StatusPending and StatusRunning only ever describe a subtask.
+	// Pending is a subtask whose dependencies have not all finished —
+	// including one that never will because a dependency failed or is
+	// paused — and it is what a finished run records for every subtask
+	// it never started. Running exists only in a live run; the journal
+	// holds finished subtasks, so it never reaches disk.
 	StatusPending Status = "pending"
 	StatusRunning Status = "running"
 )
@@ -46,11 +46,6 @@ const (
 	TriggerAutoRestart = "autorestart"
 	TriggerResurrect   = "resurrect"
 	TriggerRestart     = "restart"
-	TriggerWebhook     = "webhook"
-	TriggerNested      = "nested"
-	// TriggerRetry is a run that re-executes only what the previous run
-	// of the same workflow did not finish successfully.
-	TriggerRetry = "retry"
 )
 
 // TaskRecord is one line of <root>/tasks/runs/YYYY-MM-DD.jsonl.
@@ -84,27 +79,36 @@ type TaskRecord struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// StageRecord is one stage of a workflow run.
+// StageRecord is one script subtask of a run. Index is its position in
+// the flattened subtask list, which is the order a record lists them in;
+// Name is its full path ("test/unit").
 type StageRecord struct {
+	Index      int       `json:"index"`
 	Name       string    `json:"name"`
-	Kind       string    `json:"kind"` // script | task | workflow
-	Ref        string    `json:"ref,omitempty"`
 	Status     Status    `json:"status"`
 	ExitCode   *int      `json:"exit_code"`
 	Signal     string    `json:"signal,omitempty"`
 	StartedAt  time.Time `json:"started_at,omitzero"`
 	DurationMS int64     `json:"duration_ms,omitempty"`
 	Log        string    `json:"log,omitempty"` // basename under workflows/logs
-	ChildRunID string    `json:"child_run_id,omitempty"`
 	Error      string    `json:"error,omitempty"`
 
-	// CarriedFrom is set on a retry run's stage that was not executed
-	// because it had already succeeded: the run ID where it actually ran,
-	// whose log holds its output.
+	// CarriedFrom is set on a restarted run's subtask that was not
+	// executed because it had already succeeded: the run ID where it
+	// actually ran, whose log holds its output.
 	CarriedFrom string `json:"carried_from,omitempty"`
 }
 
-// WorkflowRecord is one line of <root>/workflows/runs/YYYY-MM-DD.jsonl.
+// WorkflowRecord is one finished run of a task with subtasks.
+//
+// On disk it is several lines of <root>/workflows/runs/YYYY-MM-DD.jsonl:
+// one KindSubtask line per subtask, each appended as that subtask
+// finishes (and, at the end, one for every subtask that never ran), then
+// one KindWorkflow summary line with Stages empty. A query reassembles
+// them, so every reader sees a WorkflowRecord with Stages filled. One
+// line per subtask keeps each line far under maxRecordBytes however
+// large the tree, and a subtask that finished before a crash is on disk
+// even though its run never got a summary.
 type WorkflowRecord struct {
 	RunID string `json:"run_id"`
 	Kind  string `json:"kind"` // always KindWorkflow
@@ -114,39 +118,40 @@ type WorkflowRecord struct {
 	Name      string `json:"name"`
 	Trigger   string `json:"trigger"`
 
-	ParentRunID string `json:"parent_run_id,omitempty"`
-	BasedOn     string `json:"based_on,omitempty"` // the run whose successful stages a retry or stage restart carried over
-	Depth       int    `json:"depth,omitempty"`
+	BasedOn string `json:"based_on,omitempty"` // the run whose successful subtasks a restart carried over
 
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at"`
 	DurationMS int64     `json:"duration_ms"`
 
-	Status Status            `json:"status"`
-	Params map[string]string `json:"params,omitempty"`
-	Stages []StageRecord     `json:"stages"`
-	Error  string            `json:"error,omitempty"`
+	Status Status        `json:"status"`
+	Stages []StageRecord `json:"stages,omitempty"`
+	Error  string        `json:"error,omitempty"`
 
 	// Log is the basename of the run's own log in the workflow log
 	// directory; see RunLogName. Empty for a record that produced no run.
 	Log string `json:"log,omitempty"`
+}
 
-	// Truncated marks a record that exceeded maxRecordBytes and had its
-	// params and per-stage detail dropped so the line stays a single
-	// atomic write.
-	Truncated bool `json:"truncated,omitempty"`
+// subtaskLine is the on-disk form of one StageRecord.
+type subtaskLine struct {
+	Kind     string `json:"kind"` // always KindSubtask
+	RunID    string `json:"run_id"`
+	Workflow string `json:"workflow"`
+	StageRecord
 }
 
 const (
 	KindTask     = "task"
 	KindWorkflow = "workflow"
+	KindSubtask  = "subtask"
 )
 
 // RecordTime and RecordID give the store a uniform way to date and
 // identify a record without caring which journal it belongs to.
 func (r TaskRecord) RecordTime() time.Time     { return r.TS }
 func (r TaskRecord) RecordID() string          { return r.RunID }
-func (r WorkflowRecord) RecordTime() time.Time { return r.FinishedAt }
+func (r WorkflowRecord) RecordTime() time.Time { return r.StartedAt }
 func (r WorkflowRecord) RecordID() string      { return r.RunID }
 
 // ExitCodeOf is a convenience for building records from an int that is

@@ -40,9 +40,9 @@ func TestValidateDeleteFlagsRejectsSelectionModes(t *testing.T) {
 	}
 }
 
-func TestDeleteEcosystemAppsRejectsEmptyEcosystem(t *testing.T) {
-	err := deleteEcosystemApps(nil, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "no apps to delete") {
+func TestDeleteEcosystemTasksRejectsEmptyEcosystem(t *testing.T) {
+	err := deleteEcosystemTasks(nil, nil, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "no tasks to delete") {
 		t.Fatalf("error = %v, want empty-ecosystem explanation", err)
 	}
 }

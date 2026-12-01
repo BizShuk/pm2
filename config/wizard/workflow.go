@@ -6,26 +6,15 @@ import (
 	"io"
 	"strings"
 
+	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/workflow"
 )
 
-var stageKindOptions = []string{
-	"script   — run a shell command",
-	"task     — run a registered task's command once",
-	"workflow — run another workflow inline",
-}
-
-const otherRefOption = "other (type a reference)"
-
-// askOneWorkflow collects one workflow definition. known is the document
-// assembled so far: its apps become the choices for a task stage and its
-// workflows the choices for a workflow stage, so the common case never
-// requires the user to remember a key.
-func askOneWorkflow(
-	reader *bufio.Reader,
-	output io.Writer,
-	known Ecosystem,
-) (workflow.Config, error) {
+// askOneWorkflow collects one task with subtasks: the top-level fields
+// that apply to it, then its subtasks. The wizard asks for script
+// subtasks in declaration order; nesting a group, or a depends_on other
+// than "the previous one", is an edit to the written file.
+func askOneWorkflow(reader *bufio.Reader, output io.Writer) (workflow.Config, error) {
 	var wf workflow.Config
 
 	namespace, err := promptLine(reader, output, "Namespace", workflow.DefaultNamespace)
@@ -34,13 +23,9 @@ func askOneWorkflow(
 	}
 	wf.Namespace = strings.TrimSpace(namespace)
 
-	name, err := promptLine(reader, output, "Name", defaultWorkflowName)
+	purpose, err := promptLine(reader, output, "Purpose", defaultWorkflowName)
 	if err != nil {
 		return wf, err
-	}
-	wf.Name = strings.TrimSpace(name)
-	if wf.Name == "" {
-		wf.Name = defaultWorkflowName
 	}
 
 	cron, err := promptLine(reader, output, "Cron schedule ("+cronOptionPrompt+")", "")
@@ -48,19 +33,6 @@ func askOneWorkflow(
 		return wf, err
 	}
 	wf.Cron = resolveCronSchedule(cron)
-
-	cronRestart, err := promptLine(reader, output, "Cron restart ("+cronOptionPrompt+")", "")
-	if err != nil {
-		return wf, err
-	}
-	wf.CronRestart = resolveCronSchedule(cronRestart)
-
-	// Zero, not the task default: a failed run has already been
-	// reported, and retrying it repeats its stages' side effects.
-	wf.MaxRestarts, err = promptNonNegativeInt(reader, output, "Max automatic retries of a failed run", 0)
-	if err != nil {
-		return wf, err
-	}
 
 	wf.Timeout, err = promptDuration(reader, output, "Timeout (e.g. 30m; blank = no limit)")
 	if err != nil {
@@ -73,7 +45,7 @@ func askOneWorkflow(
 	}
 	wf.CWD = strings.TrimSpace(cwd)
 
-	wf.Watch, err = promptYesNo(reader, output, "Watch mode (restart when a stage script file changes)?", false)
+	wf.Watch, err = promptYesNo(reader, output, "Watch mode (restart when a subtask script file changes)?", false)
 	if err != nil {
 		return wf, err
 	}
@@ -89,32 +61,32 @@ func askOneWorkflow(
 	}
 	wf.Optional = optionalChoice == 1
 
-	wf.Stages, err = collectStages(reader, output, known)
+	// The name follows the task naming rule, its frequency read from the
+	// schedule exactly as a script task's is.
+	wf.Name = formatWizardName(strings.TrimSpace(purpose), process.AppConfig{Cron: wf.Cron, Optional: wf.Optional})
+
+	wf.Stages, err = collectStages(reader, output)
 	if err != nil {
 		return wf, err
 	}
 	return wf, nil
 }
 
-func collectStages(
-	reader *bufio.Reader,
-	output io.Writer,
-	known Ecosystem,
-) ([]workflow.Stage, error) {
+func collectStages(reader *bufio.Reader, output io.Writer) ([]workflow.Stage, error) {
 	stages := make([]workflow.Stage, 0, 1)
 	for number := 1; number <= maxStages; number++ {
-		fmt.Fprintf(output, "\n  --- Stage #%d ---\n", number)
-		stage, err := askOneStage(reader, output, number, known)
+		fmt.Fprintf(output, "\n  --- Subtask #%d ---\n", number)
+		stage, err := askOneStage(reader, output, number)
 		if err != nil {
 			return nil, err
 		}
 		stages = append(stages, stage)
 
 		if number == maxStages {
-			fmt.Fprintf(output, "(reached max of %d stages; stopping)\n", maxStages)
+			fmt.Fprintf(output, "(reached max of %d subtasks; stopping)\n", maxStages)
 			break
 		}
-		more, err := promptYesNo(reader, output, "Add another stage?", false)
+		more, err := promptYesNo(reader, output, "Add another subtask?", false)
 		if err != nil {
 			return nil, err
 		}
@@ -125,104 +97,45 @@ func collectStages(
 	return stages, nil
 }
 
-func askOneStage(
-	reader *bufio.Reader,
-	output io.Writer,
-	number int,
-	known Ecosystem,
-) (workflow.Stage, error) {
+// askOneStage collects one script subtask. A subtask has no schedule
+// and no supervision fields, so none are asked.
+func askOneStage(reader *bufio.Reader, output io.Writer, number int) (workflow.Stage, error) {
 	var stage workflow.Stage
 
-	kind, err := promptChoice(reader, output, "Stage type", stageKindOptions, 1)
-	if err != nil {
-		return stage, err
-	}
-
-	name, err := promptLine(reader, output, "Stage name", fmt.Sprintf("stage-%d", number))
+	name, err := promptLine(reader, output, "Subtask name", fmt.Sprintf("subtask-%d", number))
 	if err != nil {
 		return stage, err
 	}
 	stage.Name = strings.TrimSpace(name)
 
-	switch kind {
-	case 1:
-		if err := askScriptStage(reader, output, &stage); err != nil {
-			return stage, err
-		}
-	case 2:
-		stage.Task, err = promptRef(reader, output, "Task", known.TaskKeys())
-		if err != nil {
-			return stage, err
-		}
-	case 3:
-		stage.Workflow, err = promptRef(reader, output, "Workflow", known.WorkflowKeys())
-		if err != nil {
-			return stage, err
-		}
-	}
-
-	stage.Timeout, err = promptDuration(
-		reader,
-		output,
-		"Stage timeout (blank = workflow timeout)",
-	)
+	// A subtask with no script is not a subtask, so the loop refuses an
+	// empty answer rather than deferring to Validate and discarding every
+	// other answer already given.
+	stage.Script, err = promptRequiredLine(reader, output, "Script")
 	if err != nil {
 		return stage, err
 	}
-	return stage, nil
-}
-
-// askScriptStage collects the fields that belong to a script stage
-// alone. Validate rejects args/env on a task or workflow stage, so the
-// prompts are not merely skipped there — asking would invite an answer
-// the file cannot legally carry.
-func askScriptStage(reader *bufio.Reader, output io.Writer, stage *workflow.Stage) error {
-	script, err := promptRequiredLine(reader, output, "Script")
-	if err != nil {
-		return err
-	}
-	stage.Script = script
 
 	args, err := promptLine(reader, output, "Args (space-separated)", "")
 	if err != nil {
-		return err
+		return stage, err
 	}
 	stage.Args = strings.Fields(args)
 
 	stage.Env, err = promptEnvVars(reader, output)
 	if err != nil {
-		return err
+		return stage, err
 	}
 
-	cwd, err := promptLine(reader, output, "Stage CWD (blank = workflow cwd)", "")
+	cwd, err := promptLine(reader, output, "Subtask CWD (blank = task cwd)", "")
 	if err != nil {
-		return err
+		return stage, err
 	}
 	stage.CWD = strings.TrimSpace(cwd)
-	return nil
-}
 
-// promptRef offers the references the document already knows as a
-// numbered menu, with a final entry for anything registered elsewhere.
-// With nothing to offer it degrades to a plain line prompt rather than a
-// one-item menu.
-func promptRef(
-	reader *bufio.Reader,
-	output io.Writer,
-	label string,
-	candidates []string,
-) (string, error) {
-	if len(candidates) == 0 {
-		return promptRequiredLine(reader, output, label)
-	}
-
-	options := append(append([]string{}, candidates...), otherRefOption)
-	choice, err := promptChoice(reader, output, label, options, 1)
+	stage.Timeout, err = promptDuration(reader, output, "Subtask timeout (blank = task timeout)")
 	if err != nil {
-		return "", err
+		return stage, err
 	}
-	if choice <= len(candidates) {
-		return candidates[choice-1], nil
-	}
-	return promptRequiredLine(reader, output, label+" reference")
+	return stage, nil
 }

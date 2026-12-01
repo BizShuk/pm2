@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -14,6 +15,7 @@ import (
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/tui/views"
+	"github.com/bizshuk/pm2/workflow"
 )
 
 // listOptions are the user-facing flags for `pm2 list`.
@@ -27,8 +29,9 @@ var listOpts listOptions
 var ListCmd = &cobra.Command{
 	Use:     "list",
 	Aliases: []string{"l", "ls", "status"},
-	Short:   "List all managed processes (non-interactive) (short alias: pm2 l)",
-	Long: "Print a table of every process currently known to the daemon.\n" +
+	Short:   "List all managed tasks (non-interactive) (short alias: pm2 l)",
+	Long: "Print a table of every process currently known to the daemon, then\n" +
+		"one row per task with subtasks.\n" +
 		"Short alias: `pm2 l`; also aliased as `pm2 ls` and `pm2 status`.\n" +
 		"Column set matches the\n" +
 		"former `pm2 m` wide table. Returns exit code 1 if the daemon is\n" +
@@ -67,7 +70,53 @@ func runList(opts *listOptions) error {
 	}
 
 	renderList(os.Stdout, infos, opts)
+
+	// Tasks with subtasks are tasks too, listed under the process table.
+	// A daemon that cannot answer this second call still printed the
+	// first: losing the process table to it would blank the command.
+	if flows, err := model.ListWorkflows(cliruntime.SocketPath()); err == nil && len(flows) > 0 {
+		fmt.Fprintln(os.Stdout)
+		renderTreeList(os.Stdout, flows)
+	}
 	return nil
+}
+
+// renderTreeList prints the tasks with subtasks: one row per task, its
+// subtask count, schedule, and latest outcome.
+func renderTreeList(out io.Writer, list []workflow.Status) {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NAMESPACE\tTASK WITH SUBTASKS\tSUBTASKS\tCRON\tSTATE\tLAST RUN")
+	for _, st := range list {
+		cron := st.Cron
+		if cron == "" {
+			cron = "—"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\n",
+			st.Namespace, st.Name, len(st.Subtasks()), cron, treeState(st), treeLastRun(st))
+	}
+	_ = w.Flush()
+}
+
+func treeState(st workflow.Status) string {
+	switch {
+	case st.Running:
+		return "running"
+	case st.Paused:
+		return "paused"
+	case st.LastStatus == "":
+		return "never run"
+	}
+	return string(st.LastStatus)
+}
+
+func treeLastRun(st workflow.Status) string {
+	if st.Running {
+		return st.RunID
+	}
+	if st.LastRunAt.IsZero() {
+		return "—"
+	}
+	return st.LastRunAt.Format("2006-01-02 15:04:05")
 }
 
 // renderList prints the former wide-dashboard table as a one-shot snapshot.

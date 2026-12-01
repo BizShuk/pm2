@@ -20,26 +20,30 @@ var timeNow = time.Now
 type activeRun struct {
 	mu    sync.Mutex
 	run   workflow.Run
-	chain []string // ancestry, root first — the runtime cycle guard
+	chain []string // ancestry, root first — the cross-request cycle guard
 
 	// ctx and cancel are created when the run is claimed, not when
-	// execute starts. A run is reachable by StopRun the moment it holds
+	// execute starts. A run is reachable by a stop the moment it holds
 	// the single-flight slot, and a cancel that is still a no-op at that
-	// point would make StopRun silently do nothing and then block until
-	// the stage finished on its own.
+	// point would make the stop silently do nothing and then block until
+	// the subtask finished on its own.
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	// log is the run's own log, opened by execute before any stage
+	// wake asks the check round to look again without a subtask having
+	// ended — a resumed subtask may now be able to start.
+	wake chan struct{}
+
+	// log is the run's own log, opened by execute before any subtask
 	// starts and closed after the last one ends. It is never reassigned
-	// in between, so stage goroutines read it without the lock; nil when
-	// it could not be opened.
+	// in between, so subtask goroutines read it without the lock; nil
+	// when it could not be opened.
 	log *logfile.Writer
 }
 
 // logf writes one line to the run log. One Fprintf is one Write, and
-// logfile.Writer serialises Writes, so concurrent stages never split
+// logfile.Writer serialises Writes, so concurrent subtasks never split
 // each other's lines.
 func (a *activeRun) logf(format string, args ...any) {
 	if a.log == nil {
@@ -48,38 +52,40 @@ func (a *activeRun) logf(format string, args ...any) {
 	fmt.Fprintf(a.log, format+"\n", args...)
 }
 
-// newActiveRun builds a claimed run. Its ancestry is the parent's for a
-// nested call, otherwise inherited — the chain a stage process passed
-// back in through workflow.ChainEnv, nil for a run nobody descends from.
-func newActiveRun(parentCtx context.Context, cfg workflow.Config, trigger string, parent *activeRun, inherited []string) *activeRun {
+// newActiveRun builds a claimed run over the flattened subtask list. Its
+// ancestry is inherited — the chain a subtask process passed back in
+// through workflow.ChainEnv, nil for a run nobody descends from — plus
+// its own key.
+func newActiveRun(parentCtx context.Context, cfg workflow.Config, trigger string, inherited []string) *activeRun {
 	now := timeNow()
+	flat := cfg.Flatten()
 	run := workflow.Run{
 		ID:        runhistory.NewRunID(now),
 		Namespace: cfg.Namespace,
 		Name:      cfg.Name,
 		Trigger:   trigger,
 		StartedAt: now,
-		Status:    "",
-		Stages:    make([]workflow.StageRun, 0, len(cfg.Stages)),
+		Stages:    make([]workflow.StageRun, 0, len(flat.Stages)),
 	}
-	for i, st := range cfg.Stages {
+	for i, st := range flat.Stages {
 		run.Stages = append(run.Stages, workflow.StageRun{
-			Index: i, Name: st.Name, Kind: st.Kind(), Ref: st.Ref(),
-			Status: runhistory.StatusPending,
+			Index: i, Name: st.Name, Status: runhistory.StatusPending,
 		})
 	}
-
 	chain := append(append([]string{}, inherited...), cfg.Key())
-	run.Depth = len(inherited)
-	if parent != nil {
-		snap := parent.snapshot()
-		run.ParentRunID = snap.ID
-		run.Depth = snap.Depth + 1
-		chain = append(append([]string{}, parent.ancestry()...), cfg.Key())
-	}
-
 	ctx, cancel := context.WithCancel(parentCtx)
-	return &activeRun{run: run, chain: chain, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	return &activeRun{
+		run: run, chain: chain, ctx: ctx, cancel: cancel,
+		done: make(chan struct{}), wake: make(chan struct{}, 1),
+	}
+}
+
+// nudge wakes the check round; a wake already pending is enough.
+func (a *activeRun) nudge() {
+	select {
+	case a.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (a *activeRun) runID() string {
@@ -119,69 +125,74 @@ func (a *activeRun) update(fn func(*workflow.Run)) {
 	fn(&a.run)
 }
 
-// execute runs the stages as their dependencies allow and journals the
-// outcome.
+// execute runs the flattened subtasks as their dependencies allow and
+// journals the outcome.
 //
-// It is a check round driven by completions: every time a stage ends,
-// each pending stage whose dependencies have all finished starts. A
-// dependency is satisfied by success, or by failure when the waiting
-// stage lists it in continue_on_error. Otherwise a failure leaves its
-// downstream pending; independent branches carry on.
-// The run ends when nothing is running and nothing more can start.
+// It is a check round driven by completions: every time a subtask ends
+// (or a paused one is resumed), each pending subtask whose dependencies
+// have all finished starts. A dependency is satisfied by success, or by
+// failure when the waiting subtask tolerates it. Otherwise a failure —
+// or a pause — leaves its downstream pending; independent branches
+// carry on. The run ends when nothing is running and nothing pending
+// can start.
 func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 	ctx := ar.ctx
+	flat := cfg.Flatten()
+	key := cfg.Key()
 	e.openRunLog(cfg, ar)
+	written := map[int]bool{}
 
 	defer func() {
 		ar.cancel()
-		// The release and the journal write both happen even if a stage
-		// panicked: a wedged single-flight slot would disable this
-		// workflow for the lifetime of the daemon, including its cron.
+		// The release and the journal write both happen even if a
+		// subtask panicked: a wedged single-flight slot would disable
+		// this task for the lifetime of the daemon, including its cron.
 		if r := recover(); r != nil {
 			ar.update(func(run *workflow.Run) {
 				run.Status = runhistory.StatusFailed
 				run.Error = fmt.Sprintf("panic: %v", r)
 				run.EndedAt = timeNow()
 			})
-			slog.Error("workflow run panicked", "workflow", cfg.Key(), "run_id", ar.runID(), "panic", r)
+			slog.Error("run panicked", "task", key, "run_id", ar.runID(), "panic", r)
 		}
 		snap := ar.snapshot()
 		ar.logf("run %s %s%s", snap.ID, snap.Status, suffixIf(": ", snap.Error))
 		if ar.log != nil {
 			_ = ar.log.Close()
 		}
-		e.release(cfg.Key(), ar)
-		e.recordRun(snap)
+		e.release(key, ar)
+		e.recordRun(snap, written)
 		close(ar.done)
 	}()
 
-	index := make(map[string]int, len(cfg.Stages))
-	for i, st := range cfg.Stages {
+	// status is this goroutine's own view of every subtask; ar.run is
+	// the published copy. Only this loop writes either, so reading the
+	// local one needs no lock. The claimed run seeds it: every subtask
+	// is pending, except on a restart, where subtasks the previous run
+	// finished arrive as success.
+	index := make(map[string]int, len(flat.Stages))
+	for i, st := range flat.Stages {
 		index[st.Name] = i
 	}
-	// status is this goroutine's own view of every stage; ar.run is the
-	// published copy. Only this loop writes either, so reading the local
-	// one needs no lock.
-	// The claimed run seeds it: every stage is pending, except on a
-	// retry, where stages the previous run finished arrive as success.
-	status := make([]runhistory.Status, len(cfg.Stages))
+	status := make([]runhistory.Status, len(flat.Stages))
 	for i, st := range ar.snapshot().Stages {
 		status[i] = st.Status
 		if st.CarriedFrom != "" {
-			ar.logf("stage %s success, carried over from run %s", st.Name, st.CarriedFrom)
+			ar.logf("subtask %s success, carried over from run %s", st.Name, st.CarriedFrom)
 		}
 	}
 	ready := func(i int) bool {
-		for _, dep := range cfg.Dependencies(i) {
+		for _, dep := range flat.Dependencies(i) {
 			switch status[index[dep]] {
 			case runhistory.StatusSuccess:
 			case runhistory.StatusFailed:
-				if !cfg.Tolerates(i, dep) {
+				if !flat.Tolerates(i, dep) {
 					return false
 				}
 			default:
-				// pending, running, or cancelled: a cancelled stage is
-				// not a failure anyone opted to tolerate.
+				// pending (paused or blocked), running, or cancelled: a
+				// subtask that did not run is not a failure anyone
+				// opted to tolerate.
 				return false
 			}
 		}
@@ -196,13 +207,16 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 		if ctx.Err() != nil {
 			return
 		}
-		for i := range cfg.Stages {
-			if status[i] != runhistory.StatusPending || cfg.Stages[i].Paused || !ready(i) {
+		// Pause is read live, not from the run's copy: pausing a subtask
+		// of the run in flight holds it there.
+		paused := e.pausedSubtasks(key, flat)
+		for i := range flat.Stages {
+			if status[i] != runhistory.StatusPending || paused[flat.Stages[i].Name] || !ready(i) {
 				continue
 			}
 			status[i] = runhistory.StatusRunning
 			running++
-			go func(i int) { results <- e.runStageSafe(ctx, cfg, ar, i) }(i)
+			go func(i int) { results <- e.runStageSafe(ctx, flat, ar, i) }(i)
 		}
 	}
 
@@ -212,23 +226,28 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 	var notified sync.WaitGroup
 	checkRound()
 	for running > 0 {
-		result := <-results
-		running--
-		status[result.Index] = result.Status
-		ar.update(func(run *workflow.Run) { run.Stages[result.Index] = result })
-		if e.onStageFailure != nil && result.Status == runhistory.StatusFailed && result.Kind != workflow.StageWorkflow {
+		select {
+		case result := <-results:
+			running--
+			status[result.Index] = result.Status
+			ar.update(func(run *workflow.Run) { run.Stages[result.Index] = result })
 			snap := ar.snapshot()
-			notified.Add(1)
-			go func() {
-				defer notified.Done()
-				e.onStageFailure(snap, result)
-			}()
+			e.recordSubtask(snap, result)
+			written[result.Index] = true
+			if e.onStageFailure != nil && result.Status == runhistory.StatusFailed {
+				notified.Add(1)
+				go func() {
+					defer notified.Done()
+					e.onStageFailure(snap, result)
+				}()
+			}
+		case <-ar.wake:
 		}
 		checkRound()
 	}
 	notified.Wait()
 
-	runStatus, runErr := summarize(ctx, cfg, ar.snapshot().Stages)
+	runStatus, runErr := summarize(ctx, ar.snapshot().Stages, e.pausedSubtasks(key, flat))
 	ar.update(func(run *workflow.Run) {
 		run.Status = runStatus
 		run.Error = runErr
@@ -236,61 +255,86 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 	})
 }
 
-// summarize derives the run's outcome from its stages. A run is a
-// success only when every stage finished with exit 0: a failure some
-// dependent tolerated still failed, it just did not stop that dependent.
-func summarize(ctx context.Context, cfg workflow.Config, stages []workflow.StageRun) (runhistory.Status, string) {
+// pausedSubtasks reads which flattened subtasks are paused in the
+// task's current definition, falling back to the run's own copy when
+// the task was deleted mid-run.
+func (e *Engine) pausedSubtasks(key string, flat workflow.Config) map[string]bool {
+	e.mu.RLock()
+	def, ok := e.defs[key]
+	e.mu.RUnlock()
+	if ok {
+		flat = def.Flatten()
+	}
+	out := make(map[string]bool)
+	for _, st := range flat.Stages {
+		if st.Paused {
+			out[st.Name] = true
+		}
+	}
+	return out
+}
+
+// summarize derives the run's outcome from its subtasks. A run is a
+// success only when every subtask finished with exit 0: a failure some
+// dependent tolerated still failed, and a subtask that never ran —
+// paused, or blocked behind a failure or a pause — is not a success
+// either. A run with nothing but paused subtasks left over is failed.
+func summarize(ctx context.Context, stages []workflow.StageRun, paused map[string]bool) (runhistory.Status, string) {
 	status := runhistory.StatusSuccess
 	var failures, notRun []string
 	for i, st := range stages {
 		switch st.Status {
 		case runhistory.StatusSuccess:
 		case runhistory.StatusPending:
-			notRun = append(notRun, st.Name)
-			if cfg.Stages[i].Paused {
-				notRun[len(notRun)-1] += " (paused)"
+			name := st.Name
+			if paused[name] {
+				name += " (paused)"
 			}
+			notRun = append(notRun, name)
 		case runhistory.StatusCancelled:
 			status = runhistory.StatusCancelled
-			failures = append(failures, fmt.Sprintf("stage %d (%q) %s", i+1, st.Name, describeStageFailure(st)))
+			failures = append(failures, fmt.Sprintf("subtask %d (%q) %s", i+1, st.Name, describeStageFailure(st)))
 		default:
 			if status == runhistory.StatusSuccess {
 				status = runhistory.StatusFailed
 			}
-			// The run-level error names the stage. A bare "exit status 2"
-			// lifted from the stage is true but useless at the top of a
-			// listing, where the whole question is which stage stopped it.
-			failures = append(failures, fmt.Sprintf("stage %d (%q) %s", i+1, st.Name, describeStageFailure(st)))
+			// The run-level error names the subtask. A bare "exit status
+			// 2" lifted from it is true but useless at the top of a
+			// listing, where the whole question is which one stopped it.
+			failures = append(failures, fmt.Sprintf("subtask %d (%q) %s", i+1, st.Name, describeStageFailure(st)))
 		}
 	}
 	if len(notRun) > 0 {
-		// Pending stages are recorded, not omitted: a reader has to see
-		// the whole declared graph to know where it stopped.
-		if ctx.Err() != nil {
+		// Pending subtasks are recorded, not omitted: a reader has to
+		// see the whole declared graph to know where it stopped.
+		switch {
+		case ctx.Err() != nil:
 			status = runhistory.StatusCancelled
 			failures = append(failures, "run cancelled")
+		case status == runhistory.StatusSuccess:
+			status = runhistory.StatusFailed
 		}
 		failures = append(failures, "not run: "+strings.Join(notRun, ", "))
 	}
 	return status, strings.Join(failures, "; ")
 }
 
-// runStageSafe runs one stage on its own goroutine. A panic here would
+// runStageSafe runs one subtask on its own goroutine. A panic here would
 // otherwise take the whole daemon down — execute's recover only covers
-// its own goroutine — so it becomes the stage's failure instead.
-func (e *Engine) runStageSafe(ctx context.Context, cfg workflow.Config, ar *activeRun, i int) (result workflow.StageRun) {
+// its own goroutine — so it becomes the subtask's failure instead.
+func (e *Engine) runStageSafe(ctx context.Context, flat workflow.Config, ar *activeRun, i int) (result workflow.StageRun) {
 	defer func() {
 		if r := recover(); r != nil {
-			st := cfg.Stages[i]
+			st := flat.Stages[i]
 			result = workflow.StageRun{
-				Index: i, Name: st.Name, Kind: st.Kind(), Ref: st.Ref(),
+				Index: i, Name: st.Name,
 				Status: runhistory.StatusFailed, Error: fmt.Sprintf("panic: %v", r),
 				EndedAt: timeNow(),
 			}
-			slog.Error("workflow stage panicked", "workflow", cfg.Key(), "run_id", ar.runID(), "stage", st.Name, "panic", r)
+			slog.Error("subtask panicked", "task", flat.Key(), "run_id", ar.runID(), "subtask", st.Name, "panic", r)
 		}
 	}()
-	return e.runStage(ctx, cfg, cfg.Stages[i], ar, i)
+	return e.runStage(ctx, flat, flat.Stages[i], ar, i)
 }
 
 // describeStageFailure renders why a stage stopped the run, preferring
@@ -308,50 +352,25 @@ func describeStageFailure(st workflow.StageRun) string {
 	}
 }
 
-// runStage dispatches one stage by kind.
-func (e *Engine) runStage(ctx context.Context, cfg workflow.Config, st workflow.Stage, ar *activeRun, idx int) workflow.StageRun {
+// runStage runs one script subtask of the flattened list.
+func (e *Engine) runStage(ctx context.Context, flat workflow.Config, st workflow.Stage, ar *activeRun, idx int) workflow.StageRun {
 	result := workflow.StageRun{
-		Index: idx, Name: st.Name, Kind: st.Kind(), Ref: st.Ref(),
+		Index: idx, Name: st.Name,
 		Status: runhistory.StatusRunning, StartedAt: timeNow(),
 	}
 	ar.publishStage(idx, result)
 
-	switch st.Kind() {
-	case workflow.StageWorkflow:
-		e.runNested(ctx, st, ar, &result)
-	case workflow.StageTask:
-		appCfg, err := e.tasks.LookupTask(st.Task)
-		if err != nil {
-			result.Status = runhistory.StatusFailed
-			result.Error = err.Error()
-			break
-		}
-		// A task stage runs the task's command exactly once. Instances,
-		// Cron, CronRestart, Watch, MaxRestarts, Paused, and Optional all
-		// describe how a task is *supervised*, which has no meaning for
-		// a single execution — and honouring any of them here would turn
-		// a stage into a second registration of an existing task.
-		e.execStage(ctx, stageExec{
-			Script:  appCfg.Script,
-			Args:    appCfg.Args,
-			Env:     appCfg.Env,
-			BaseEnv: appCfg.BaseEnv,
-			CWD:     appCfg.CWD,
-			Timeout: cfg.TimeoutDuration(st),
-		}, cfg, ar, idx, &result)
-	default:
-		e.execStage(ctx, stageExec{
-			Script:  st.Script,
-			Args:    st.Args,
-			Env:     mergeEnv(cfg.Env, st.Env),
-			BaseEnv: cfg.BaseEnv,
-			CWD:     st.CWD,
-			Timeout: cfg.TimeoutDuration(st),
-		}, cfg, ar, idx, &result)
-	}
+	e.execStage(ctx, stageExec{
+		Script:  st.Script,
+		Args:    st.Args,
+		Env:     mergeEnv(flat.Env, st.Env),
+		BaseEnv: flat.BaseEnv,
+		CWD:     st.CWD,
+		Timeout: flat.TimeoutDuration(st),
+	}, flat, ar, idx, &result)
 
 	result.EndedAt = timeNow()
-	ar.logf("stage %s %s after %s%s", result.Name, result.Status,
+	ar.logf("subtask %s %s after %s%s", result.Name, result.Status,
 		result.EndedAt.Sub(result.StartedAt).Round(time.Millisecond), stageOutcomeDetail(result))
 	return result
 }
@@ -359,16 +378,10 @@ func (e *Engine) runStage(ctx context.Context, cfg workflow.Config, st workflow.
 // stageOutcomeDetail is the run log's account of how a stage ended:
 // nothing more for a success, the concrete cause otherwise.
 func stageOutcomeDetail(st workflow.StageRun) string {
-	switch {
-	case st.Status == runhistory.StatusSuccess && st.ChildRunID != "":
-		return " (run " + st.ChildRunID + ")"
-	case st.Status == runhistory.StatusSuccess:
+	if st.Status == runhistory.StatusSuccess {
 		return ""
-	case st.ChildRunID != "":
-		return fmt.Sprintf(" (run %s): %s", st.ChildRunID, describeStageFailure(st))
-	default:
-		return ": " + describeStageFailure(st)
 	}
+	return ": " + describeStageFailure(st)
 }
 
 func suffixIf(sep, s string) string {
@@ -386,7 +399,7 @@ func (e *Engine) openRunLog(cfg workflow.Config, ar *activeRun) {
 	name := runhistory.RunLogName(cfg.Key(), snap.ID)
 	w, err := logfile.Open(e.runLogPath(name))
 	if err != nil {
-		slog.Error("workflow run log open failed", "workflow", cfg.Key(), "run_id", snap.ID, "err", err)
+		slog.Error("run log open failed", "task", cfg.Key(), "run_id", snap.ID, "err", err)
 		return
 	}
 	ar.log = w
@@ -394,45 +407,7 @@ func (e *Engine) openRunLog(cfg workflow.Config, ar *activeRun) {
 	ar.logf("run %s started (trigger %s%s)", snap.ID, snap.Trigger, suffixIf(", based on ", snap.BasedOn))
 }
 
-// runNested executes a child workflow inline. The stage blocks until the
-// child finishes, so the child's outcome is the stage's outcome.
-func (e *Engine) runNested(ctx context.Context, st workflow.Stage, ar *activeRun, result *workflow.StageRun) {
-	e.mu.RLock()
-	childKey, ok := workflow.Resolve(e.defs, st.Workflow)
-	childCfg := e.defs[childKey]
-	e.mu.RUnlock()
-
-	if !ok {
-		result.Status = runhistory.StatusFailed
-		result.Error = fmt.Sprintf("%v: %s", ErrUnknownWorkflow, st.Workflow)
-		return
-	}
-
-	if err := workflow.CheckChain(ar.ancestry(), childKey); err != nil {
-		result.Status = runhistory.StatusFailed
-		result.Error = err.Error()
-		return
-	}
-
-	// The child's context descends from the parent's, so cancelling the
-	// root cancels the whole tree.
-	child, err := e.claim(ctx, childCfg, runhistory.TriggerNested, ar, nil)
-	if err != nil {
-		result.Status = runhistory.StatusFailed
-		result.Error = err.Error()
-		return
-	}
-
-	e.execute(childCfg, child)
-	<-child.done
-
-	snap := child.snapshot()
-	result.ChildRunID = snap.ID
-	result.Status = snap.Status
-	result.Error = snap.Error
-}
-
-// mergeEnv layers the stage's own variables over the workflow's.
+// mergeEnv layers the subtask's own variables over the task's.
 func mergeEnv(base, override map[string]string) map[string]string {
 	if len(base) == 0 && len(override) == 0 {
 		return nil

@@ -8,9 +8,9 @@ import (
 	"github.com/bizshuk/pm2/workflow"
 )
 
-// TestEachFailedStageNotifiesLikeATask: a stage is a task run, so each
-// failed stage sends its own task-failure message with the workflow,
-// run, and stage as metadata — two failures, two messages.
+// TestEachFailedStageNotifiesLikeATask: a subtask is a task run, so
+// each failed subtask sends its own task-failure message with its full
+// name and run as metadata — two failures, two messages.
 func TestEachFailedStageNotifiesLikeATask(t *testing.T) {
 	home := t.TempDir()
 	pm := newTestPM(t, home)
@@ -27,10 +27,11 @@ func TestEachFailedStageNotifiesLikeATask(t *testing.T) {
 	if _, _, err := pm.RegisterWorkflows([]workflow.Config{cfg}, false); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	run, err := pm.RunWorkflow("stock:daily", runhistory.TriggerManual, true, nil)
-	if err != nil {
-		t.Fatalf("run: %v", err)
+	runp, err := pm.RestartTask("stock:daily", true, nil)
+	if err != nil || runp == nil {
+		t.Fatalf("restart: %v", err)
 	}
+	run := *runp
 	if run.Status != runhistory.StatusFailed || run.Stages[2].Status != runhistory.StatusSuccess {
 		t.Fatalf("want failed run with process still run, got %s / %s", run.Status, run.Stages[2].Status)
 	}
@@ -42,7 +43,7 @@ func TestEachFailedStageNotifiesLikeATask(t *testing.T) {
 	all := strings.Join(msgs, "\n---\n")
 	for _, want := range []string{
 		"PM2 Task Failed", "stock:daily/fetch", "stock:daily/rank", run.ID,
-		"exited with code 4", "exited with code 5", "fetch-broke", "rank-broke", "trigger: `manual`",
+		"exited with code 4", "exited with code 5", "fetch-broke", "rank-broke", "trigger: `restart`",
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("messages missing %q:\n%s", want, all)
@@ -64,7 +65,7 @@ func TestSuccessfulWorkflowDoesNotNotify(t *testing.T) {
 	if _, _, err := pm.RegisterWorkflows([]workflow.Config{cfg}, false); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if _, err := pm.RunWorkflow("stock:ok", runhistory.TriggerManual, true, nil); err != nil {
+	if _, err := pm.RestartTask("stock:ok", true, nil); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if n := len(rec.snapshot()); n != 0 {

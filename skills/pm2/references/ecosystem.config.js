@@ -36,39 +36,38 @@
 // the directory pm2 owns. The former config_dir / log_file / out_file /
 // error_file fields were removed.
 //
-// ─── WorkflowConfig fields ─────────────────────────────────────────
+// ─── Task with subtasks: an apps entry with `subtasks` ──────────────
 //
-//   name       string   Required — there is no filename to derive one from
-//   namespace     string   Same namespace space as apps (default: "default")
-//   stages        []Stage  At least one; started as depends_on allows
-//   cron          string   Schedule for the whole workflow
-//   cron_restart  string   Schedule that stops the run in flight and reruns all
-//   watch         bool     Restart when a script stage's file changes
-//   max_restarts  int      Auto-retry a failed run up to N times (default: 0)
+//   name          string   Required; <Purpose> - <Frequency>
+//   namespace     string   Same namespace space as script tasks (default: "default")
+//   subtasks      []       At least one; started as depends_on allows
+//   cron          string   Schedule that starts a run (only a top-level task has one)
+//   watch         bool     Restart when a script subtask's file changes
 //   optional      bool     Register paused unless --all / --with
-//   (script, args, instances do not apply: the stages are the command)
-//   env        {}       Merged into every script stage
-//   cwd        string   Default working directory (default: this file's dir)
-//   timeout    string   Go duration, e.g. "30m" — per-stage ceiling
+//   env           {}       Merged into every script subtask
+//   cwd           string   Default working directory (default: this file's dir)
+//   timeout       string   Go duration, e.g. "30m" — per-subtask ceiling
+//   (script, args, instances, cron_restart, max_restarts: load error)
 //
-// Stage layout: exactly 3 lines per stage, every field written even
+// Subtask layout: exactly 3 lines per subtask, every field written even
 // when empty or unused:
 //
-//   { name: "<stage>", script: "<cmd>", task: "", workflow: "",       // 1: what runs
+//   { name: "<sub>", script: "<cmd>", subtasks: [],                  // 1: what runs
 //     args: [], env: {}, cwd: "", timeout: "",                       // 2: how it runs
 //     depends_on: [], continue_on_error: [], paused: false },       // 3: when it runs
 //
-//   depends_on: [] = root; undefined = previous stage. args/env stay
-//   empty on a task / workflow stage. cwd "" inherits the workflow's.
+//   depends_on: [] = starts with its parent; undefined = previous sibling.
+//   A group sets script: "" and nests its subtasks on line 1; its line 2
+//   stays empty. cwd "" inherits the task's.
 //
-// Each stage sets EXACTLY ONE of:
+// Each subtask sets EXACTLY ONE of:
 //
-//   script  + args/env/cwd   an inline command
-//   task    "<name>"         run a registered task's command once
-//   workflow "<ref>"         run another workflow inline and wait
+//   script  + args/env/cwd/timeout   a command, run once (exit 0 = success)
+//   subtasks                         a group, done when its whole subtree is
 //
-// args/env/cwd on a task or workflow stage is a load error, not a
-// silently ignored field.
+// cron, cron_restart, max_restarts, instances, watch on a subtask are a
+// load error, not silently ignored fields. Address a subtask by full
+// name: pm2 task restart "ci:Nightly Build - Daily/test/unit".
 //
 // ─── Conventions ───────────────────────────────────────────────────
 //
@@ -201,74 +200,90 @@ module.exports = {
             env: {
                 DEBUG: "true"
             }
-        }
-    ],
+        },
 
-    // ─── Workflows ─────────────────────────────────────────────────
-    //
-    // A workflow runs its stages in order and stops at the first
-    // failure. Success is exit code 0 and nothing else; a stage runs
-    // exactly once and never enters `pm2 list`.
-    workflows: [
-        // ──────────────────────────────────────────────────────────
-        // Pattern A: nightly pipeline mixing all three stage kinds
-        // ──────────────────────────────────────────────────────────
-        // Flow (arrow = "must finish before"):
+        // ─── Tasks with subtasks ───────────────────────────────────
         //
-        //   pull ──> test ──┐
-        //                   ├──> ship ══> workflow ci:deploy (build ──> release)
-        //   lint ┄┄┄┄┄┄┄┄┄┄┄┘
-        //          ┄ continue_on_error: ["lint"] → a failed lint does not block ship
+        // An apps entry with `subtasks` runs them by their dependencies,
+        // each exactly once. Success is exit code 0 and nothing else; a
+        // subtask never enters the process table of `pm2 list`.
+
+        // ──────────────────────────────────────────────────────────
+        // Pattern A: nightly pipeline with a group and a tolerated failure
+        // ──────────────────────────────────────────────────────────
+        // Flow (arrow = "must finish before"; a box is a group):
+        //
+        //   pull ──> ┌ test ───────────┐ ──> ship ──> ┌ deploy ────────────┐
+        //            │ unit    lint    │      ┊       │ build ──> release  │
+        //            └─────────────────┘      ┊       └────────────────────┘
+        //                    ┊ continue_on_error: ["test"] → a failed lint does not block ship
+        // Nightly CI: pull, test in parallel, ship and deploy.
         {
-            name: "nightly",
+            name: "Nightly Build - Daily",
             namespace: "ci",
             cron: "0 2 * * *",
             timeout: "30m",
             env: { CI: "1" },
-            stages: [
-                // Inline command to fast-forward pull the latest code
-                { name: "pull", script: "./scripts/pull.sh", task: "", workflow: "",
+            subtasks: [
+                // Fast-forward pull the latest code
+                { name: "pull", script: "./scripts/pull.sh", subtasks: [],
                   args: ["--ff-only"], env: {}, cwd: "", timeout: "",
                   depends_on: [], continue_on_error: [], paused: false },
-                // Run registered task once without supervisor restart or schedule.
-                { name: "test", script: "", task: "Disk Analysis - Daily", workflow: "",
+                // Group: unit and lint run side by side once pull finished
+                { name: "test", script: "", subtasks: [
+                    // Unit test suite
+                    { name: "unit", script: "go test ./...", subtasks: [],
+                      args: [], env: {}, cwd: "", timeout: "",
+                      depends_on: [], continue_on_error: [], paused: false },
+                    // Static analysis
+                    { name: "lint", script: "make lint", subtasks: [],
+                      args: [], env: {}, cwd: "", timeout: "",
+                      depends_on: [], continue_on_error: [], paused: false }
+                  ],
                   args: [], env: {}, cwd: "", timeout: "",
                   depends_on: ["pull"], continue_on_error: [], paused: false },
-                // Root, runs alongside "pull".
-                { name: "lint", script: "make lint", task: "", workflow: "",
+                // Package the release; tolerates a failure inside the test group
+                { name: "ship", script: "./scripts/package.sh", subtasks: [],
                   args: [], env: {}, cwd: "", timeout: "",
-                  depends_on: [], continue_on_error: [], paused: false },
-                // Join: run deployment workflow after "test" and "lint" ended.
-                // continue_on_error lives on the dependent: "ship" tolerates a
-                // failed "lint" but still needs "test" to succeed.
-                { name: "ship", script: "", task: "", workflow: "ci:deploy",
+                  depends_on: ["test"], continue_on_error: ["test"], paused: false },
+                // Group: build then release, after ship
+                { name: "deploy", script: "", subtasks: [
+                    // Build application assets with a 10-minute ceiling
+                    { name: "build", script: "./scripts/build.sh", subtasks: [],
+                      args: [], env: {}, cwd: "/srv/app", timeout: "10m",
+                      depends_on: [], continue_on_error: [], paused: false },
+                    // Deploy application release artifacts
+                    { name: "release", script: "./scripts/release.sh", subtasks: [],
+                      args: [], env: {}, cwd: "/srv/app", timeout: "",
+                      depends_on: ["build"], continue_on_error: [], paused: false }
+                  ],
                   args: [], env: {}, cwd: "", timeout: "",
-                  depends_on: ["test", "lint"], continue_on_error: ["lint"], paused: false }
+                  depends_on: ["ship"], continue_on_error: [], paused: false }
             ]
         },
 
         // ──────────────────────────────────────────────────────────
-        // Pattern B: a workflow triggered only by webhook
+        // Pattern B: an on-demand task with subtasks
         // ──────────────────────────────────────────────────────────
-        // No cron: it runs when something POSTs
-        //   /api/webhooks/ci:deploy
-        // That endpoint is unauthenticated and reachable from the
-        // network by default.
+        // No cron: it runs when someone restarts it —
+        //   pm2 task restart "ci:Rollback - On Demand" --wait
         //
-        // Flow:  build ──> release
+        // Flow:  snapshot ──> restore
+        // Roll production back to the previous release on demand.
         {
-            name: "deploy",
+            name: "Rollback - On Demand",
             namespace: "ci",
+            optional: true,
             cwd: "/srv/app",
-            stages: [
-                // Build application assets with a 10-minute timeout ceiling
-                { name: "build", script: "./scripts/build.sh", task: "", workflow: "",
-                  args: [], env: {}, cwd: "", timeout: "10m",
+            subtasks: [
+                // Snapshot the current state before touching anything
+                { name: "snapshot", script: "./scripts/snapshot.sh", subtasks: [],
+                  args: [], env: {}, cwd: "", timeout: "5m",
                   depends_on: [], continue_on_error: [], paused: false },
-                // Deploy application release artifacts
-                { name: "release", script: "./scripts/release.sh", task: "", workflow: "",
-                  args: [], env: {}, cwd: "", timeout: "",
-                  depends_on: ["build"], continue_on_error: [], paused: false }
+                // Restore the previous release
+                { name: "restore", script: "./scripts/restore.sh", subtasks: [],
+                  args: ["--previous"], env: {}, cwd: "", timeout: "",
+                  depends_on: undefined /* omitted → previous sibling */, continue_on_error: [], paused: false }
             ]
         }
     ]

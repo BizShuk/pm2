@@ -17,13 +17,6 @@ func TestCheckChain(t *testing.T) {
 	if !errors.Is(err, ErrCycle) || !strings.Contains(err.Error(), "ci:a -> ci:b -> ci:a") {
 		t.Errorf("want the loop itself named, got %v", err)
 	}
-	deep := make([]string, MaxNestingDepth)
-	for i := range deep {
-		deep[i] = string(rune('a' + i))
-	}
-	if err := CheckChain(deep, "z"); !errors.Is(err, ErrCycle) || !strings.Contains(err.Error(), "depth") {
-		t.Errorf("want a depth refusal, got %v", err)
-	}
 }
 
 func TestChainRoundTripsThroughTheEnvironment(t *testing.T) {

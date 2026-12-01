@@ -36,20 +36,21 @@ func (e *Engine) execStage(ctx context.Context, se stageExec, cfg workflow.Confi
 
 	if err := os.MkdirAll(runhistory.WorkflowLogsDir(e.homeDir), 0o755); err != nil {
 		result.Status = runhistory.StatusFailed
-		result.Error = fmt.Sprintf("create workflow log directory: %v", err)
+		result.Error = fmt.Sprintf("create subtask log directory: %v", err)
 		return
 	}
 	out, err := logfile.Open(e.runLogPath(logName))
 	if err != nil {
 		result.Status = runhistory.StatusFailed
-		result.Error = fmt.Sprintf("open stage log: %v", err)
+		result.Error = fmt.Sprintf("open subtask log: %v", err)
 		return
 	}
 	defer out.Close()
 
 	cmd := executor.BuildCommand(se.Script, se.Args, se.BaseEnv, se.Env, se.CWD)
-	// The run's ancestry travels with the stage, so a `pm2 workflow run`
-	// inside its script reaches the daemon knowing where it came from.
+	// The run's ancestry travels with the subtask, so a `pm2 task
+	// restart` inside its script reaches the daemon knowing where it
+	// came from.
 	// Appended last: a later duplicate wins in os/exec, so a chain the
 	// applying shell happened to carry in BaseEnv never shadows this one.
 	cmd.Env = append(cmd.Env, workflow.ChainEnv+"="+workflow.EncodeChain(ar.ancestry()))
@@ -74,7 +75,7 @@ func (e *Engine) execStage(ctx context.Context, se stageExec, cfg workflow.Confi
 		return
 	}
 	result.PID = cmd.Process.Pid
-	ar.logf("stage %s started (pid %d): %s", result.Name, result.PID, result.Command)
+	ar.logf("subtask %s started (pid %d): %s", result.Name, result.PID, result.Command)
 	// Publish the stage as soon as it has a PID. The journal only holds
 	// finished runs, so LiveRuns is the only place an in-flight stage is
 	// visible — and a run whose current stage shows PID 0 is useless to
@@ -106,7 +107,7 @@ func (e *Engine) execStage(ctx context.Context, se stageExec, cfg workflow.Confi
 		e.exec.Stop(cmd, done, nil, nil)
 		fillExit(result, <-waited)
 		result.Status = runhistory.StatusFailed
-		result.Error = fmt.Sprintf("stage exceeded its %s timeout", se.Timeout)
+		result.Error = fmt.Sprintf("subtask exceeded its %s timeout", se.Timeout)
 	case <-ctx.Done():
 		e.exec.Stop(cmd, done, nil, nil)
 		fillExit(result, <-waited)

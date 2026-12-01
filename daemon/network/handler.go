@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/bizshuk/pm2/model"
-	"github.com/bizshuk/pm2/workflow"
 )
 
 // Handle reads one Request from conn, dispatches to the matching
@@ -135,10 +134,25 @@ func dispatch(req model.Request, m Manager) model.Response {
 		return model.Response{OK: true}
 
 	case model.CmdRestart:
-		if err := m.RestartByName(req.Name); err != nil {
+		// With Wait set this holds the connection open for the whole
+		// run, which can be hours. That is safe — Serve handles each
+		// connection on its own goroutine and SendRequest's read is
+		// already unbounded — but do not add a read deadline here, or
+		// long runs will be silently capped by it.
+		var wait bool
+		var chain []string
+		if req.Workflow != nil {
+			wait, chain = req.Workflow.Wait, req.Workflow.Chain
+		}
+		run, err := m.RestartTask(req.Name, wait, chain)
+		if err != nil {
 			return model.Response{Error: err.Error()}
 		}
-		return model.Response{OK: true}
+		if run == nil {
+			return model.Response{OK: true}
+		}
+		payload, _ := json.Marshal(run)
+		return model.Response{OK: true, Payload: payload}
 
 	case model.CmdPause:
 		if err := m.PauseByName(req.Name); err != nil {
@@ -205,83 +219,6 @@ func dispatch(req model.Request, m Manager) model.Response {
 	case model.CmdWorkflowList:
 		payload, _ := json.Marshal(m.ListWorkflows())
 		return model.Response{OK: true, Payload: payload}
-
-	case model.CmdWorkflowRun:
-		if req.Workflow == nil {
-			return model.Response{Error: "missing workflow payload"}
-		}
-		// With Wait set this holds the connection open for the whole
-		// run, which can be hours. That is safe — Serve handles each
-		// connection on its own goroutine and SendRequest's read is
-		// already unbounded — but do not add a read deadline here, or
-		// long workflows will be silently capped by it.
-		run, err := m.RunWorkflow(req.Workflow.Ref, req.Workflow.Trigger(), req.Workflow.Wait, req.Workflow.Chain)
-		if err != nil {
-			return model.Response{Error: err.Error()}
-		}
-		payload, _ := json.Marshal(run)
-		return model.Response{OK: true, Payload: payload}
-
-	case model.CmdWorkflowDelete:
-		if req.Workflow == nil {
-			return model.Response{Error: "missing workflow payload"}
-		}
-		if err := m.DeleteWorkflow(req.Workflow.Ref); err != nil {
-			return model.Response{Error: err.Error()}
-		}
-		return model.Response{OK: true}
-
-	case model.CmdWorkflowRestart, model.CmdWorkflowRetry:
-		if req.Workflow == nil {
-			return model.Response{Error: "missing workflow payload"}
-		}
-		var run workflow.Run
-		var err error
-		switch {
-		case req.Workflow.Stage != "" && req.Command == model.CmdWorkflowRetry:
-			err = fmt.Errorf("retry acts on a whole workflow; restart the stage instead")
-		case req.Workflow.Stage != "":
-			run, err = m.RestartStage(req.Workflow.Ref, req.Workflow.Stage, req.Workflow.Wait, req.Workflow.Chain)
-		case req.Command == model.CmdWorkflowRetry:
-			run, err = m.RetryWorkflow(req.Workflow.Ref, req.Workflow.Wait, req.Workflow.Chain)
-		default:
-			run, err = m.RestartWorkflow(req.Workflow.Ref, req.Workflow.Wait, req.Workflow.Chain)
-		}
-		if err != nil {
-			return model.Response{Error: err.Error()}
-		}
-		payload, _ := json.Marshal(run)
-		return model.Response{OK: true, Payload: payload}
-
-	case model.CmdWorkflowPause, model.CmdWorkflowResume:
-		if req.Workflow == nil {
-			return model.Response{Error: "missing workflow payload"}
-		}
-		pause := req.Command == model.CmdWorkflowPause
-		var err error
-		switch {
-		case req.Workflow.Stage != "" && pause:
-			err = m.PauseStage(req.Workflow.Ref, req.Workflow.Stage)
-		case req.Workflow.Stage != "":
-			err = m.ResumeStage(req.Workflow.Ref, req.Workflow.Stage)
-		case pause:
-			err = m.PauseWorkflow(req.Workflow.Ref)
-		default:
-			err = m.ResumeWorkflow(req.Workflow.Ref)
-		}
-		if err != nil {
-			return model.Response{Error: err.Error()}
-		}
-		return model.Response{OK: true}
-
-	case model.CmdWorkflowStop:
-		if req.Workflow == nil {
-			return model.Response{Error: "missing workflow payload"}
-		}
-		if err := m.StopWorkflowRun(req.Workflow.RunID); err != nil {
-			return model.Response{Error: err.Error()}
-		}
-		return model.Response{OK: true}
 
 	case model.CmdTaskRuns, model.CmdTaskLogs, model.CmdWorkflowRuns,
 		model.CmdWorkflowRunInfo, model.CmdWorkflowStageLog:

@@ -113,11 +113,11 @@ func pauseOrResume(s process.Status) model.CommandType {
 // the task keys on both, and the log tail follows the layer — the run's
 // log on the workflow, the stage's own log on a stage:
 //
-//	         workflow layer                  stage layer
-//	r        stop the run, run all stages    run the stage + its downstream
-//	t        retry the last run's failures   (same — retry is run-wide)
-//	p        pause/resume the workflow       pause/resume the stage
-//	d        delete the workflow             — (stages live in the file)
+//	         task layer                      subtask layer
+//	r        stop the run, run every subtask  new run: the subtask + downstream,
+//	                                          other successes carried over
+//	p        pause/resume the task           pause/resume the subtask
+//	d        delete the task                 — (a subtask lives in its task)
 func (m Model) handleWorkflowKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	switch key {
@@ -147,8 +147,8 @@ func (m Model) handleWorkflowKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	wf, _ := m.selectedFlow()
 	stage := ""
-	if m.stageFocus {
-		stage = wf.Stages[m.stageSelected].Name
+	if subs := wf.Subtasks(); m.stageFocus && m.stageSelected < len(subs) {
+		stage = subs[m.stageSelected].Name
 	}
 	req, ok := workflowAction(key, wf, stage)
 	if !ok {
@@ -157,36 +157,36 @@ func (m Model) handleWorkflowKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, doAction(m.socket, req)
 }
 
-// workflowAction maps a workflow-tab key to the request it sends. An
-// empty stage is the workflow layer; otherwise the request names the
-// stage, and `p` toggles on that stage's paused state rather than the
-// workflow's.
+// workflowAction maps a key on a task-with-subtasks row to the request
+// it sends: the ordinary task verbs, addressed to the task or — with
+// stage set — to the subtask by full name. `p` toggles on the subtask's
+// own paused state rather than the task's.
 func workflowAction(key string, wf workflow.Status, stage string) (model.Request, bool) {
 	paused := wf.Paused
+	target := wf.Key()
 	if stage != "" {
-		i, ok := wf.StageIndex(stage)
+		flat := wf.Config.Flatten()
+		i, ok := flat.StageIndex(stage)
 		if !ok {
 			return model.Request{}, false
 		}
-		paused = wf.Stages[i].Paused
+		paused = flat.Stages[i].Paused
+		target += workflow.PathSep + stage
 	}
-	req := model.Request{Workflow: &model.WorkflowReq{Ref: wf.Key(), Stage: stage}}
+	req := model.Request{Name: target}
 	switch key {
 	case "r":
-		req.Command = model.CmdWorkflowRestart
-	case "t":
-		req.Command = model.CmdWorkflowRetry
-		req.Workflow.Stage = ""
+		req.Command = model.CmdRestart
 	case "p":
-		req.Command = model.CmdWorkflowPause
+		req.Command = model.CmdPause
 		if paused {
-			req.Command = model.CmdWorkflowResume
+			req.Command = model.CmdResume
 		}
 	case "d":
 		if stage != "" {
 			return model.Request{}, false
 		}
-		req.Command = model.CmdWorkflowDelete
+		req.Command = model.CmdDelete
 	default:
 		return model.Request{}, false
 	}

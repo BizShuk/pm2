@@ -63,30 +63,84 @@ func TestWorkflowRecordSchema(t *testing.T) {
 		Workflow:   "ci:nightly",
 		Namespace:  "ci",
 		Name:       "nightly",
-		Trigger:    TriggerWebhook,
+		Trigger:    TriggerCron,
 		StartedAt:  mustTime(t, "2026-08-28T03:00:00"),
 		FinishedAt: mustTime(t, "2026-08-28T03:02:00"),
 		DurationMS: 120000,
 		Status:     StatusFailed,
-		Params:     map[string]string{"DATE": "2026-08-28"},
-		Stages: []StageRecord{
-			{Name: "fetch", Kind: "script", Status: StatusSuccess, ExitCode: code(0)},
-			{Name: "load", Kind: "task", Ref: "loader", Status: StatusFailed, ExitCode: code(2)},
-		},
 	}
-
 	got, err := json.Marshal(rec)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
 	want := `{"run_id":"20260828T030012-a1b2c3","kind":"workflow","workflow":"ci:nightly",` +
-		`"namespace":"ci","name":"nightly","trigger":"webhook",` +
+		`"namespace":"ci","name":"nightly","trigger":"cron",` +
 		`"started_at":"2026-08-28T03:00:00Z","finished_at":"2026-08-28T03:02:00Z",` +
-		`"duration_ms":120000,"status":"failed","params":{"DATE":"2026-08-28"},` +
-		`"stages":[{"name":"fetch","kind":"script","status":"success","exit_code":0},` +
-		`{"name":"load","kind":"task","ref":"loader","status":"failed","exit_code":2}]}`
+		`"duration_ms":120000,"status":"failed"}`
 	if string(got) != want {
 		t.Errorf("workflow record shape drifted:\n want %s\n  got %s", want, got)
+	}
+
+	line, err := json.Marshal(subtaskLine{
+		Kind: KindSubtask, RunID: rec.RunID, Workflow: rec.Workflow,
+		StageRecord: StageRecord{Index: 1, Name: "test/unit", Status: StatusFailed, ExitCode: code(2)},
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	wantLine := `{"kind":"subtask","run_id":"20260828T030012-a1b2c3","workflow":"ci:nightly",` +
+		`"index":1,"name":"test/unit","status":"failed","exit_code":2}`
+	if string(line) != wantLine {
+		t.Errorf("subtask line shape drifted:\n want %s\n  got %s", wantLine, line)
+	}
+}
+
+// TestSubtaskLinesFoldIntoTheirRun: a run is one summary line plus one
+// line per subtask, written as each finishes; a reader sees one record
+// with every subtask in flattened order.
+func TestSubtaskLinesFoldIntoTheirRun(t *testing.T) {
+	root := t.TempDir()
+	s := NewStore(root)
+	defer s.Close()
+
+	at := mustTime(t, "2026-08-28T23:59:00")
+	runID := NewRunID(at)
+	other := NewRunID(at)
+	// Out of order, interleaved with another run, and the second
+	// subtask written twice: the last line wins.
+	for _, w := range []struct {
+		run string
+		st  StageRecord
+	}{
+		{runID, StageRecord{Index: 1, Name: "b", Status: StatusFailed}},
+		{other, StageRecord{Index: 0, Name: "x", Status: StatusSuccess}},
+		{runID, StageRecord{Index: 0, Name: "a", Status: StatusSuccess}},
+		{runID, StageRecord{Index: 1, Name: "b", Status: StatusSuccess}},
+	} {
+		if err := s.AppendSubtask(w.run, "ci:nightly", at, w.st); err != nil {
+			t.Fatalf("append subtask: %v", err)
+		}
+	}
+	// The run finishes after midnight; its summary still lands in the
+	// day file its run ID names.
+	if err := s.AppendWorkflow(WorkflowRecord{
+		RunID: runID, Workflow: "ci:nightly", Namespace: "ci", Name: "nightly",
+		StartedAt: at, FinishedAt: at.Add(2 * time.Minute), Status: StatusSuccess,
+	}); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+
+	got, ok, err := s.WorkflowRun(runID)
+	if err != nil || !ok {
+		t.Fatalf("WorkflowRun: ok=%v err=%v", ok, err)
+	}
+	if len(got.Stages) != 2 || got.Stages[0].Name != "a" || got.Stages[1].Name != "b" ||
+		got.Stages[1].Status != StatusSuccess {
+		t.Errorf("want [a success, b success], got %+v", got.Stages)
+	}
+	recent, err := s.RecentWorkflows(Query{})
+	if err != nil || len(recent) != 1 || len(recent[0].Stages) != 2 {
+		t.Errorf("RecentWorkflows must fold too, got %+v (err %v)", recent, err)
 	}
 }
 
@@ -353,22 +407,16 @@ func TestConcurrentAppendsProduceWholeLines(t *testing.T) {
 	}
 }
 
-// TestOversizedWorkflowRecordIsTruncated keeps one record to one atomic
-// write. Params are dropped first because they are caller-supplied and
-// unbounded; the run's identity and outcome always survive.
-func TestOversizedWorkflowRecordIsTruncated(t *testing.T) {
+// TestOversizedSummaryStaysOneLine keeps one record to one atomic write.
+func TestOversizedSummaryStaysOneLine(t *testing.T) {
 	root := t.TempDir()
 	s := NewStore(root)
 	defer s.Close()
 
-	huge := map[string]string{}
-	for i := 0; i < 200; i++ {
-		huge[fmt.Sprintf("key%d", i)] = strings.Repeat("x", 100)
-	}
 	runID := NewRunID(time.Now())
 	if err := s.AppendWorkflow(WorkflowRecord{
 		RunID: runID, Workflow: "ci:big", Namespace: "ci", Name: "big",
-		Status: StatusSuccess, Params: huge,
+		Status: StatusFailed, Error: strings.Repeat("x", 2*maxRecordBytes),
 	}); err != nil {
 		t.Fatalf("append: %v", err)
 	}
@@ -380,23 +428,16 @@ func TestOversizedWorkflowRecordIsTruncated(t *testing.T) {
 	if len(data) > maxRecordBytes {
 		t.Errorf("record must stay under %d bytes, got %d", maxRecordBytes, len(data))
 	}
-
 	got, ok, err := s.WorkflowRun(runID)
-	if err != nil || !ok {
-		t.Fatalf("WorkflowRun: ok=%v err=%v", ok, err)
-	}
-	if !got.Truncated {
-		t.Error("a truncated record must say so")
-	}
-	if got.Params != nil {
-		t.Error("params should have been dropped")
-	}
-	if got.Workflow != "ci:big" || got.Status != StatusSuccess {
-		t.Errorf("identity and outcome must survive truncation, got %+v", got)
+	if err != nil || !ok || got.Workflow != "ci:big" || got.Status != StatusFailed {
+		t.Errorf("identity and outcome must survive truncation, got %+v (ok %v, err %v)", got, ok, err)
 	}
 }
 
 func TestStageLogNameIsPathSafe(t *testing.T) {
+	if got := StageLogName("ci:build", "r1", "test/unit"); got != "ci-build.r1.test.unit.log" {
+		t.Errorf("a nested subtask's log must stay a flat file, got %q", got)
+	}
 	got := StageLogName("ci:nightly", "20260828T030012-a1b2c3", "../../etc/passwd")
 	if strings.Contains(got, "/") || strings.Contains(got, "..") {
 		t.Errorf("stage log name must not escape its directory, got %q", got)

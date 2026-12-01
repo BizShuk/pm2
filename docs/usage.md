@@ -160,66 +160,59 @@ Log paths are not configurable: every task writes to
 
 ---
 
-### Workflows in the ecosystem file
+### Subtasks in the ecosystem file
+
+Every entry of `apps:` is a task. An entry with `subtasks` instead of a
+`script` runs its subtasks by their dependencies, each exactly once:
 
 ```javascript
 module.exports = {
     apps: [
-        { name: "unit-tests", script: "./scripts/test.sh", optional: true }
-    ],
-    workflows: [
+        { name: "Api - Always", script: "./bin/api" },
         {
-            name: "nightly",       // required — no filename to derive one from
-            namespace: "ci",        // grouping label; default "default"
-            cron: "0 2 * * *",     // optional schedule for the whole workflow
-            timeout: "30m",        // default ceiling for each stage
-            cwd: "./repo",         // default working directory
-            env: { CI: "1" },      // merged into every script stage
-            stages: [
+            name: "Nightly - Daily",  // required; <Purpose> - <Frequency>
+            namespace: "ci",          // default "default"
+            cron: "0 2 * * *",        // optional schedule — only a top-level task has one
+            timeout: "30m",           // default ceiling for each subtask
+            cwd: "./repo",            // default working directory
+            env: { CI: "1" },         // merged into every subtask
+            subtasks: [
                 { name: "pull", script: "./scripts/pull.sh", args: ["--ff-only"] },
-                { name: "test", task: "unit-tests" },
-                { name: "ship", workflow: "ci:deploy" }
+                { name: "test", subtasks: [                     // a group
+                    { name: "unit", script: "go test ./...", depends_on: [] },
+                    { name: "lint", script: "make lint", depends_on: [] }
+                ] },
+                { name: "ship", script: "./scripts/push.sh", continue_on_error: ["test"] }
             ]
-        },
-        {
-            name: "deploy",
-            namespace: "ci",
-            stages: [{ name: "push", script: "./scripts/push.sh" }]
         }
     ]
 };
 ```
 
-Each stage sets **exactly one** of `script`, `task`, or `workflow`; declaring
-none or several is a load error that names what it actually found. `args`,
-`env`, and `cwd` apply to a `script` stage only — on a `task` or `workflow`
-stage they are rejected rather than ignored, because they would silently have
-no effect.
+A subtask holds exactly one of `script` or `subtasks`. `args`, `env`, `cwd`,
+and `timeout` belong to a script subtask; `cron`, `cron_restart`,
+`max_restarts`, `instances`, and `watch` cannot be set on any subtask — each is
+a load error rather than a silent no-op. A task with subtasks takes no
+`script`, `args`, `instances`, `cron_restart`, or `max_restarts`. The full
+field matrix is in the README's *Config fields*.
 
-A `task:` stage runs the registered task's command once and ignores
-`instances`, `cron`, `cron_restart`, `watch`, `max_restarts`, `paused`, and
-`optional`: those describe how a task is *supervised*, which has no meaning for
-a single execution. If the referenced task is currently running as a service,
-the stage starts a second process — declare it `optional: true` if it should
-only ever run inside a workflow.
+`depends_on` names siblings; absent means the previous sibling, `[]` means
+"start with the parent". A group starts when its own dependencies allow, and a
+dependent of the group waits for its whole subtree. The run is `success` only
+when every subtask is — a subtask left pending because it is paused makes the
+run `failed`.
 
-A `workflow:` stage runs the child inline and waits; the child's outcome is the
-stage's outcome. Loops are refused four ways:
+Loops are refused three ways:
 
-1. A cycle among declared `workflow:` stages fails `pm2 apply`, naming the path.
-2. A nested call to a workflow already on the chain fails that stage. Nesting
-   is capped at 8.
-3. **A stage's shell inherits the chain.** Every stage process gets
-   `PM2_WORKFLOW_CHAIN`, and `pm2 workflow run` / `restart` / `retry` send it
-   back, so a script re-triggering a workflow it descends from is refused
-   (`workflow cycle: lab:ping -> lab:pong -> lab:ping`) — even fire-and-forget,
-   after the ancestor has already finished.
-4. **A workflow can only have one run in flight.** The webhook carries no
-   chain; this is what bounds a loop through it.
-
-A cron fire that lands on a running workflow is recorded `skipped` and dropped,
-so the workflow runs late rather than being truncated. An explicit trigger gets
-an error with the in-flight run's id instead — somebody is waiting for it.
+1. A dependency cycle among siblings fails `pm2 apply`, naming the path.
+2. **A subtask's shell inherits the chain.** Every subtask process gets
+   `PM2_WORKFLOW_CHAIN`, and `pm2 task restart` sends it back, so a script
+   restarting its own task — or a task that restarts this one back — is
+   refused (`task cycle: lab:ping -> lab:pong -> lab:ping`), even
+   fire-and-forget.
+3. **A task can only have one run in flight.** A cron fire that lands on a
+   running task is recorded `skipped` and dropped, so the task runs late
+   rather than being truncated.
 
 ## Full CLI reference
 
@@ -431,34 +424,32 @@ names, mount points, error messages — are quoted.
 The daemon is never auto-started. A task list that cannot be read appears
 in the snapshot's `errors` field and the machine readings still ship.
 
-### `pm2 workflow`
+### Tasks with subtasks: `pm2 task`
 
-Runs several tasks in order, stopping at the first failure. Workflows are
-declared in the same ecosystem file, under a `workflows:` key beside `apps:`.
+There is no separate command: every `pm2 task` verb takes a task with
+subtasks, or one of its subtasks by full name `namespace:task/subtask`.
 
 ```bash
-pm2 workflow list                     # declared workflows + latest outcome
-pm2 workflow run ci:nightly           # trigger; returns as soon as it starts
-pm2 workflow run ci:nightly --wait    # block, print every stage, exit non-zero on failure
-pm2 workflow runs --limit 20          # history across all workflows
-pm2 workflow runs ci:nightly          # history for one
-pm2 workflow show <run-id>            # one run and its stages
-pm2 workflow show <run-id> --logs     # ... plus the run log (every stage, in order)
+pm2 task restart "ci:Nightly - Daily"            # stop the run in flight, run everything
+pm2 task restart "ci:Nightly - Daily" --wait     # block, print every subtask, exit non-zero on failure
+pm2 task restart "ci:Nightly - Daily/test/lint"  # new run: lint + downstream; other successes carried over
+pm2 task pause   "ci:Nightly - Daily/ship"       # hold one subtask (in the run in flight too)
+pm2 task stop    "ci:Nightly - Daily"            # stop the run in flight
+pm2 task runs --limit 20                         # history across all tasks with subtasks
+pm2 task runs "ci:Nightly - Daily"               # history for one
+pm2 task show <run-id> --logs                    # one run, its subtasks, and the run log
 ```
 
 `runs` and `show` read the run journal on disk and never open the socket, so
-they work with the daemon down and still find the history of a workflow you
-deleted. Only `run` may auto-start a daemon.
+they work with the daemon down and still find the history of a task you
+deleted. There is no retry verb: restarting the subtask that failed is the
+retry. Deleting a subtask is refused — it is part of its task's definition.
 
-`<ref>` is `namespace:name`, or a bare `name` when unambiguous. `pm2 workflow`
-has no short alias.
-
-A stage runs **exactly once**; success is exit code 0 and nothing else.
-`max_restarts`, `cron_restart`, `watch` and `instances` do not apply to a
-stage, and a stage never enters the process registry — so it does not appear
-in `pm2 list`, and `pm2 logs <name>` cannot follow it. Use
-`pm2 monitor` (the workflow's row tails the run log), `pm2 workflow show --logs`,
-or `tail -f` the path it prints.
+A subtask runs **exactly once**; success is exit code 0 and nothing else. It
+never enters the process registry — so it does not appear in the process
+table of `pm2 list`, and `pm2 logs <name>` cannot follow it. Use
+`pm2 monitor` (the task's row tails the run log), `pm2 task show --logs`, or
+`tail -f` the path it prints.
 
 ### `pm2 web`
 
@@ -469,14 +460,13 @@ pm2 web --no-open    # print only
 
 The dashboard is served by the daemon itself; this command only finds it. It
 shows the live task table (click a row for that task's trigger history with
-exit codes), the declared workflows, and a merged timeline of workflow and task
-runs.
+exit codes), the tasks with subtasks, and a merged timeline of their runs and
+task runs.
 
-⚠️ **The dashboard and its webhook bind `0.0.0.0:8502` and check no
-credential.** They open from any machine on your local network; there is no
-tunnel and no internet exposure. Anyone on the LAN who can reach that port can
-trigger a workflow, and a stage runs a shell command. Restrict or disable it at
-daemon start:
+⚠️ **The dashboard binds `0.0.0.0:8502` and checks no credential.** It opens
+from any machine on your local network; there is no tunnel and no internet
+exposure. Anyone on the LAN who can reach that port can read every task's
+configuration, history, and logs. Restrict or disable it at daemon start:
 
 ```bash
 pm2 daemon start --web-host 127.0.0.1   # loopback only
@@ -486,26 +476,11 @@ pm2 daemon start --web-port 0           # no web server at all
 The same values can come from `APP_WEB_HOST` / `APP_WEB_PORT`. Use the flat
 form — a nested config key such as `web.port` is silently ignored.
 
-Triggering a run over HTTP:
-
-```bash
-curl -X POST http://<host>:8502/api/webhooks/ci:nightly \
-     -H 'Content-Type: application/json' \
-     -d '{"params": {"DATE": "2026-08-28"}}'
-```
-
-`Content-Type: application/json` is required. Responses: `202` accepted (with
-`Location` pointing at the run), `400` malformed body, `404` unknown workflow,
-`409` a run is already in flight, `415` wrong content type, `429` more than ten
-triggers a minute. The `202` does not echo the params back.
-
-A request carrying a browser `Origin` that does not match the address it was
-sent to is refused with `403`, so a page on another site cannot trigger a
-workflow from a visitor's browser. Clients that send no `Origin` — curl, CI, a
-script — are unaffected.
-
-Every other endpoint is read-only. There is no HTTP route that restarts, stops,
-or deletes a task.
+The server is read-only: there is no HTTP route that starts, restarts, stops,
+or deletes a task. A request carrying a browser `Origin` that does not match
+the address it was sent to is refused with `403`, so a page on another site
+cannot read it through a visitor's browser. Clients that send no `Origin` —
+curl, a script — are unaffected.
 
 ### `pm2 save` / `pm2 s`
 

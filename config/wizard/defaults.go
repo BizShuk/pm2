@@ -7,7 +7,7 @@ const (
 	defaultName   = "app"
 	maxApps       = 64
 
-	defaultWorkflowName = "workflow"
+	defaultWorkflowName = "pipeline"
 	maxWorkflows        = 64
 	maxStages           = 64
 

@@ -21,7 +21,6 @@ type Server struct {
 	host    string
 	port    int
 
-	limiter         *rateLimiter
 	listener        net.Listener
 	srv             *http.Server
 	closing         chan struct{}
@@ -45,7 +44,6 @@ func New(b Backend, h HistoryReader, host string, port int) *Server {
 		history: h,
 		host:    host,
 		port:    port,
-		limiter: newRateLimiter(),
 		closing: make(chan struct{}),
 	}
 }

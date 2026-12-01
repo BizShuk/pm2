@@ -85,12 +85,11 @@ func doAction(socket string, req model.Request) tea.Cmd {
 			notice = fmt.Sprintf("%s: the running daemon is older than this pm2 — restart it: pm2 daemon stop && pm2 daemon start", req.Command)
 		case resp != nil && !resp.OK:
 			notice = fmt.Sprintf("%s failed: %s", req.Command, resp.Error)
-		case req.Workflow != nil && req.Workflow.Stage != "":
-			notice = fmt.Sprintf("%s %s stage %s", req.Command, req.Workflow.Ref, req.Workflow.Stage)
-		case req.Workflow != nil:
-			// A workflow action has no row that visibly changes at once
-			// (a run starts in the background), so say what happened.
-			notice = fmt.Sprintf("%s %s", req.Command, req.Workflow.Ref)
+		default:
+			// A restart of a task with subtasks has no row that visibly
+			// changes at once (a run starts in the background), so say
+			// what happened.
+			notice = fmt.Sprintf("%s %s", req.Command, req.Name)
 		}
 		refresh := doRefresh(socket)().(refreshMsg)
 		return actionMsg{refreshMsg: refresh, notice: notice}

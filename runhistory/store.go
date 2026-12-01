@@ -78,31 +78,39 @@ func (s *Store) AppendTask(r TaskRecord) error {
 	return s.append(s.tasks, r.TS, r)
 }
 
-// AppendWorkflow writes one workflow record, dropping params and
-// per-stage detail if the whole record would exceed maxRecordBytes.
+// AppendWorkflow writes the summary line of a finished run. Its subtasks
+// are written separately by AppendSubtask; any Stages on r are not
+// stored here.
+//
+// Every line of a run goes into the day file of the run's start, which
+// is the date its run ID carries — so WorkflowRun opens exactly one
+// file, even for a run that crossed midnight.
 func (s *Store) AppendWorkflow(r WorkflowRecord) error {
 	r.Kind = KindWorkflow
+	r.Stages = nil
 	if r.FinishedAt.IsZero() {
 		r.FinishedAt = time.Now()
 	}
-	if line, err := json.Marshal(r); err == nil && len(line)+1 > maxRecordBytes {
-		r = truncateWorkflow(r)
+	if r.StartedAt.IsZero() {
+		r.StartedAt = r.FinishedAt
 	}
-	return s.append(s.workflow, r.FinishedAt, r)
+	if line, err := json.Marshal(r); err == nil && len(line)+1 > maxRecordBytes {
+		r.Error = truncateString(r.Error, 1024)
+	}
+	return s.append(s.workflow, r.StartedAt, r)
 }
 
-// truncateWorkflow strips the unbounded parts of a record — the
-// caller-supplied params and each stage's free-text error — so the line
-// stays a single atomic write. The run's identity and outcome, which is
-// what the history is for, always survive.
-func truncateWorkflow(r WorkflowRecord) WorkflowRecord {
-	r.Params = nil
-	r.Error = truncateString(r.Error, 256)
-	for i := range r.Stages {
-		r.Stages[i].Error = truncateString(r.Stages[i].Error, 128)
+// AppendSubtask writes one subtask line of run runID of task key, which
+// started at runStarted.
+func (s *Store) AppendSubtask(runID, key string, runStarted time.Time, st StageRecord) error {
+	line := subtaskLine{Kind: KindSubtask, RunID: runID, Workflow: key, StageRecord: st}
+	if data, err := json.Marshal(line); err == nil && len(data)+1 > maxRecordBytes {
+		line.Error = truncateString(line.Error, 1024)
 	}
-	r.Truncated = true
-	return r
+	if runStarted.IsZero() {
+		runStarted = time.Now()
+	}
+	return s.append(s.workflow, runStarted, line)
 }
 
 func truncateString(s string, max int) string {

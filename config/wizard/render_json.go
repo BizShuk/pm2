@@ -3,18 +3,18 @@ package wizard
 import "encoding/json"
 
 func renderEcosystemJSON(doc Ecosystem) (string, error) {
-	renderedApps := make([]renderedApp, len(doc.Apps))
-	for i, app := range doc.Apps {
-		renderedApps[i] = appForRender(app)
+	// One apps: list holds both kinds; a task with subtasks follows the
+	// script tasks, as `pm2 apply` registers them.
+	entries := make([]any, 0, len(doc.Apps)+len(doc.Workflows))
+	for _, app := range doc.Apps {
+		entries = append(entries, appForRender(app))
 	}
-	var renderedWorkflows []renderedWorkflow
 	for _, wf := range doc.Workflows {
-		renderedWorkflows = append(renderedWorkflows, workflowForRender(wf))
+		entries = append(entries, workflowForRender(wf))
 	}
 	document := struct {
-		Apps      []renderedApp      `json:"apps"`
-		Workflows []renderedWorkflow `json:"workflows,omitempty"`
-	}{Apps: renderedApps, Workflows: renderedWorkflows}
+		Apps []any `json:"apps"`
+	}{Apps: entries}
 
 	data, err := json.MarshalIndent(document, "", "    ")
 	if err != nil {

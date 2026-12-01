@@ -45,12 +45,12 @@ Import direction (no cycles):
 
 - `runhistory` -> stdlib only; a sibling of `logfile`, not a child of
   `daemon`, because the daemon writes it while `daemon/web` and
-  `cmd/workflow` read it — under `daemon/` it would force `cmd` to
+  `cmd/task` read it — under `daemon/` it would force `cmd` to
   import `daemon`
 - `workflow` -> `process` + stdlib; leaf domain package, like `sysmon`
 - `config` -> `workflow`; `model` -> `workflow` (both acyclic)
 - `daemon/wfengine` -> `executor`, `logfile`, `workflow`, `runhistory`,
-  `cron`, `process` — never `daemon`; it takes a `TaskLookup` interface
+  `cron` — never `daemon`; it takes a `TaskKeys` interface
 - `daemon/web` -> `process`, `runhistory` + stdlib — never `daemon`, and
   never `workflow` either: it declares its own `Backend` interface and
   view types so it compiles and is httptest-testable on its own
@@ -61,7 +61,7 @@ Import direction (no cycles):
 - `main` -> `cmd` as the thin executable boundary
 - `cmd` owns every first-layer Cobra command (`cmd/<command>.go`) and imports
   subcommand packages (`cmd/<command>/`) to attach children
-- `cmd` -> `cmd/daemon`, `cmd/task`, `cmd/workflow`, `cmd/wizard`,
+- `cmd` -> `cmd/daemon`, `cmd/task`, `cmd/wizard`,
   `cmd/taskmanager`, and `cmd/logs` for subcommand nodes
 - `cmd`, `cmd/task`, `cmd/daemon`, `cmd/taskmanager`, and `cmd/logs` ->
   `cmd/runtime` for shared CLI paths and the daemon auto-start client
@@ -167,13 +167,12 @@ pm2/
 │       ├── options.go        shared output/merge options for all wizard entry points
 │       ├── prompt.go         reusable line, choice, numeric, duration, env,
 │       │                     required-line, and cron prompts
-│       ├── document.go       Ecosystem — the apps + workflows document the
-│       │                     whole pipeline carries; TaskKeys / WorkflowKeys
-│       │                     feed the stage pickers
+│       ├── document.go       Ecosystem — every task of the file, sorted by
+│       │                     kind, that the whole pipeline carries
 │       ├── app_options.go    cron-restart, max-restart, and CWD prompt block
 │       ├── app.go            AppConfig defaults and one-app prompt sequence
-│       ├── workflow.go       one-workflow prompt sequence + stage prompts;
-│       │                     promptRef picks a task or workflow from what the
+│       ├── workflow.go       one task-with-subtasks prompt sequence + script
+│       │                     subtask prompts
 │       │                     document already declares
 │       ├── collection.go     app and workflow collection loops and summaries
 │       ├── name.go           generated wizard name derivation
@@ -226,14 +225,17 @@ pm2/
 │   │   │                     500ms debounce
 │   │   └── metrics.go        MetricsCollector (3-phase refresh) +
 │   │                         MetricsBackend interface + GetProcessMetrics
-│   ├── wfengine/             daemon/wfengine sub-package — the workflow runtime
-│   │   ├── doc.go            why stages bypass the supervised path, and why
-│   │   │                     single flight is the real cycle guard
-│   │   ├── engine.go         Engine + TaskLookup + claim/release + persist
-│   │   ├── control.go        restart / retry / pause / resume, on the
-│   │   │                     workflow and on one stage
-│   │   ├── execute.go        the stage loop, ancestry guard, panic containment
+│   ├── wfengine/             daemon/wfengine sub-package — runs tasks with subtasks
+│   │   ├── doc.go            why subtasks bypass the supervised path; the
+│   │   │                     three remaining cycle guards
+│   │   ├── engine.go         Engine + TaskKeys + Owns/Keys + claim/release +
+│   │   │                     persist + Close (journals what it ends)
+│   │   ├── control.go        restart / stop / pause / resume on a task or a
+│   │   │                     subtask by full name
+│   │   ├── execute.go        the check round over Flatten(), live pause, wake,
+│   │   │                     summarize, panic containment
 │   │   ├── stage.go          one-shot spawn + Wait + ExitInfo + timeout
+│   │   ├── watch.go          watch on script-subtask files
 │   │   └── cron.go           its own scheduler; skip records
 │   ├── web/                  daemon/web sub-package — the HTTP plane
 │   │   ├── doc.go            the unauthenticated-public decision, in full
@@ -241,8 +243,7 @@ pm2/
 │   │   ├── server.go         Bind / Serve / Addr / URL + timeouts
 │   │   ├── routes.go         the whole routing table; no mutating task route
 │   │   ├── view.go           taskView — the secret-stripping boundary
-│   │   ├── guard.go          per-workflow rate limit (an accident guard)
-│   │   ├── webhook.go        the one mutating route
+│   │   ├── guard.go          same-origin guard on every route
 │   │   └── ui/index.html     the entire dashboard; embedded, no CDN
 │   └── network/              daemon/network sub-package — Unix socket listener
 │       ├── listener.go       Bind(socketPath) — singleton guard + bind;
@@ -265,10 +266,13 @@ pm2/
 │   ├── query.go              RecentTasks / RecentWorkflows / WorkflowRun
 │   ├── retention.go          Prune — runs on rollover, so no ticker
 │   └── files.go              day-file discovery, newest first
-├── workflow/                 stage-graph orchestration domain; leaf package
-│   ├── config.go             Config / Stage / StageKind + Normalize/Validate
-│   ├── graph.go              CheckAcyclic (sorted DFS) + checkStageGraph +
-│   │                         Resolve + DanglingRefs
+├── workflow/                 task-with-subtasks domain; leaf package
+│   ├── config.go             Config / Stage (a subtask) / StageKind +
+│   │                         Normalize / Validate / TopFields / SplitRef
+│   ├── tree.go               Flatten, Members, WithPaused, PausedPaths /
+│   │                         ApplyPaused, Downstream — the tree's one
+│   │                         projection onto the run's flat list
+│   ├── graph.go              checkSiblingGraph + Resolve / AmbiguousRef
 │   ├── run.go                runtime Run / StageRun / Status + Record()
 │   └── paths.go              Dir / DumpPath
 ├── logfile/                  managed-log domain; no daemon/TUI dependency
@@ -285,7 +289,7 @@ pm2/
 │   ├── list.go               ListProcesses — CmdList + decode; the one path
 │   │                         both cmd/ and tui/ use, never auto-starts a daemon
 │   ├── workflow_list.go      ListWorkflows — CmdWorkflowList + decode; the
-│   │                         same contract, for the monitor's workflow rows
+│   │                         same contract, for the rows of tasks with subtasks
 │   └── protocol_test.go      Unit tests for protocol structures and serialization
 ├── process/
 │   ├── app_config.go         shared static AppConfig and normalization
@@ -352,8 +356,8 @@ pm2/
     │   ├── footer.go         RenderFooter (key hints) + RenderHostMetricsLines
     │   ├── detail.go         RenderDetail — right-panel param table
     │   ├── logs.go           RenderLogs — right-panel log tail
-    │   ├── workflow.go       workflow row of the task list, RenderWorkflowDetail
-    │   │                     (task fields + stage sequence), log title
+    │   ├── workflow.go       ◆ row of the task list, RenderWorkflowDetail
+    │   │                     (task fields + flattened subtasks), log title
     │   ├── log_browser.go    RenderLogBrowser — log manager screens
     │   ├── dashboard.go      DashboardContext + RenderDashboard layout, header,
     │   │                     footer, list rows, scroll window
@@ -516,7 +520,7 @@ Daemon startup and task execution use separate namespaces:
 | `pm2 list`             | `pm2 l`     |
 | `pm2 taskmanager`      | `pm2 tm`    |
 
-`pm2 gpu`, `pm2 workflow`, and `pm2 web` are canonical root commands with
+`pm2 gpu` and `pm2 web` are canonical root commands with
 no short alias: the alias table above is the product's, not a pattern to
 extend by default.
 
@@ -534,18 +538,17 @@ resolves to `pm2 task restart` and `pm2 d status` resolves to
 | `pm2 task resume <target>`  | none                 |
 | `pm2 task delete <target>`  | none                 |
 
-`pm2 workflow` owns the workflow verbs (`list`, `run`, `restart`,
-`retry`, `pause`, `resume`, `runs`, `show`; `--stage` takes the first
-three verbs down to one stage)
-and `pm2 web` opens the dashboard. Neither takes a short alias, and
-neither promotes a verb to the root.
+Every task verb takes any task — a script task, a task with subtasks,
+or a subtask by full name — so there is no second command tree for
+tasks with subtasks. `pm2 task runs` / `pm2 task show` read their run
+history straight off disk, and `pm2 list` prints them in a second table.
+`pm2 web` opens the dashboard and takes no short alias.
 
-`pm2 apply` registers the file's `workflows:` **after** its apps, so a
-`task:` stage resolves against a registry that already holds them and
-the dangling-reference warnings are accurate. `--single` skips workflow
-registration entirely — the user asked for one app, not for the file's
-whole workflow graph. `--delete` sweeps the declared workflows too,
-skipping any the daemon does not hold.
+`pm2 apply` registers the file's tasks with subtasks **after** its
+script tasks, through `CmdWorkflowRegister`. `--single` chooses one
+script task and skips that registration. `--delete` sends one
+`CmdDelete` per declared task of either kind, skipping any the daemon
+does not hold.
 
 Root commands are registered only when the product requirements explicitly
 name an alias. The `cmd/task` sub-package owns the namespaced task handlers;
@@ -625,231 +628,194 @@ normalized app expands a `~` log path first, which pins the developer's real
 `HOME` in that cache and makes the test's own `t.Setenv("HOME", ...)` a
 no-op — a test-ordering trap, not a product bug.
 
-### Workflows: a stage graph whose stages run exactly once
+### Only tasks: a task runs a script or holds subtasks
 
-A workflow (`workflows:` in the ecosystem file) is a dependency graph of
-stages. Success is exit code 0 and nothing else. A stage is one of
-`script` (inline command), `task` (run a registered task's command
-once), or `workflow` (run another workflow inline).
+There is one concept, the task. Every entry of an ecosystem file's
+`apps:` list is one, of one of two kinds:
 
-`Engine.execute` is a check round driven by completions: whenever a stage
-ends, every `pending` stage whose dependencies are all satisfied starts
-on its own goroutine. Four boundaries:
+| Kind | Declared with | Runs | Go type |
+| --- | --- | --- | --- |
+| script task | `script` | one supervised command; may stay `online` | `process.AppConfig` |
+| task with subtasks | `subtasks` | its subtask tree, one run at a time | `workflow.Config` |
 
-- **Absent `depends_on` means "the previous stage".** `Config.Dependencies`
-  derives it, so a plain list still runs in declaration order; `[]` is an
-  explicit root. The field is `omitzero`, not `omitempty`, because the two
-  must survive the dump round trip as different values
-  (`TestDependsOnRoundTripsNilVersusEmpty`).
-- **Failure tolerance is decided by the dependent.** `continue_on_error`
-  is a list on the waiting stage naming which of its dependencies may
-  fail (`Config.Tolerates`). One failed stage can feed a consumer that
-  lives without it and one that cannot, so a per-stage "my failure is
-  soft" flag would be the wrong owner. The failed stage stays `failed`;
-  `cancelled` is never tolerated. Validation rejects an entry that is
-  not one of the stage's effective dependencies. The run is `success`
-  only when every stage is.
-- **Never-started stages are recorded `pending`**, not omitted, and the
-  run error lists them (`not run: ...`), so a reader sees where the graph
-  stopped.
-- **Operations come in two layers** (`daemon/wfengine/control.go`).
-  Workflow: `Restart` (stop the run, run all), `Retry` (carry the last
-  run's successes, run the rest), `Pause` / `Resume` (schedule; pause
-  also stops the run). Stage: `RestartStage` (the stage plus
-  `Config.Downstream`, other successes carried) and `PauseStage` /
-  `ResumeStage`. Retry and stage restart share `rerun`; a carried stage
-  is `success` with `CarriedFrom` naming the run that actually ran it,
-  and the run's `BasedOn` names the run it was seeded from.
-- **Pause is daemon state, not configuration.** `Config.Paused` and
-  `Stage.Paused` live in `workflows/dump.json`; `carryPaused` copies
-  them onto every re-registered definition, so `pm2 apply` never
-  resumes anything — the rule `pm2 task pause` already follows
-  (`TestPauseSurvivesReapply`). A paused stage is not run and not
-  skipped: it stays `pending`, and so does its downstream.
-- **A failed stage is reported as a failed task.** `onStageFailure`
-  fires per failed script/task stage while the run is in flight; the
-  daemon sends the `PM2 Task Failed` message with the workflow, run,
-  and stage as metadata (`TestEachFailedStageNotifiesLikeATask`).
-  Notifications run concurrently and are joined before the run
-  journals, so a `--wait` caller returns only after they went out. A
-  `workflow:` stage is not reported; its child's stages were.
-- **A stage goroutine recovers its own panic** (`runStageSafe`). `execute`'s
-  recover covers only its own goroutine; a stage panic would otherwise
-  take the daemon down. Two stages calling the same child workflow at
-  once collide on single flight, and the second fails with
-  `ErrRunInProgress` — by design.
+A subtask (`workflow.Stage`) holds a `script` or further `subtasks` (a
+group). Subtasks are a tree declared inline; a subtask cannot reference
+anything outside its siblings. The `workflows:` key, `task:` / `workflow:`
+references, `retry`, the webhook, `cron_restart` / `max_restarts` on a
+container, and the `pm2 workflow` command are all gone — `config.Load`
+refuses the old block with a pointer to the new shape.
 
-**Stages bypass the supervised path.** `daemon/wfengine` spawns them with
-`executor.BuildCommand` and waits directly, never through
-`executor.Start`. Restart policy is part of it — a stage that legitimately
-exits 1 would otherwise be resurrected up to `MaxRestarts` times after a
-30 s delay — but the decisive reason is identity:
+Seven rules hold the model together:
 
-> A `task:` stage runs an `AppConfig` whose registry key is
-> `namespace:name`, the key of a task that is _already registered_. Going
-> through `StartApp` means `LookupExistingForLaunch` hits, `stopProcess`
-> runs, and the workflow **kills and replaces the user's live service**,
-> then leaves its registry entry pointing at a child that vanishes. A
-> stage is an execution, not a registration.
+- **Only a top-level script task is supervised.** A subtask is one-shot:
+  exit 0 is success, anything else is a failure its dependents decide
+  about. `cron`, `cron_restart`, `max_restarts`, `instances`, and `watch`
+  on a subtask are a load error (`Stage.UnmarshalJSON` rejects unknown
+  keys by name), never a silent no-op; `script`, `args`, `instances`,
+  `cron_restart`, `max_restarts` on a task with subtasks likewise
+  (`workflow.TopFields`). A script task with `depends_on`,
+  `continue_on_error`, or `timeout` is refused too.
+- **A task with subtasks is a pure container.** `script` and `subtasks`
+  are mutually exclusive at every level, and a group takes no `args`,
+  `env`, `cwd`, or `timeout`.
+- **Keys are unique across both kinds.** `StartApp` refuses a key a
+  task with subtasks holds; `Engine.Register` refuses one a script task
+  holds (`wfengine.TaskKeys`, satisfied by `ProcessManager.HasTaskKey`);
+  `config.Load` and the wizard refuse a file declaring one twice. That is
+  what lets one full name address one thing.
+- **Full names.** No name contains `/` (`process.ValidateTaskName`,
+  `workflow.ValidateName`); a subtask is `namespace:task/sub/sub`
+  (`workflow.SplitRef`). Top-level names of both kinds follow
+  `<Purpose> - <Frequency>`.
+- **`depends_on` is sibling-only and absent at the top.** Absent means
+  "the previous sibling" (`omitzero`, not `omitempty`, so nil and `[]`
+  survive the dump round trip — `TestDependsOnRoundTripsNilVersusEmpty`);
+  `[]` starts with the parent. `continue_on_error` lives on the
+  dependent and names its own dependencies.
+- **One run, one ID.** A top-level trigger creates the run ID; every
+  subtask of the tree shares it. `cron` exists only at the top.
+- **The engine runs a flat list.** `Config.Flatten()` projects the tree
+  onto its script subtasks with explicit full-name dependencies: a
+  group's roots inherit the group's dependencies, a dependency on a
+  group is a dependency on every subtask in it, tolerating a group
+  tolerates each, a paused group pauses each (`TestFlattenExpandsGroups`).
+  Groups vanish in the projection, so one check round, one restart rule,
+  and one journal line per subtask serve every depth.
 
-The cost: a running stage is invisible to `pm2 list` and to
-`pm2 logs <name>`. `pm2 workflow list` shows the run in flight,
-`pm2 monitor` shows it live on the workflow's row with the run log
-tailing beneath, and `pm2 workflow show` prints the run log path,
-which `tail -f` reads.
+#### Execution: a check round driven by completions
 
-A `task:` stage takes only `Script` / `Args` / `Env` / `CWD` / `BaseEnv`
-and **ignores** `Instances`, `Cron`, `CronRestart`, `Watch`,
-`MaxRestarts`, `Paused`, `Optional` — those describe how a task is
-supervised, which has no meaning for one execution. Regression test:
-`TestTaskStageIgnoresSupervisionFields`.
+`Engine.execute` starts every pending subtask whose dependencies are
+satisfied (success, or a tolerated failure), and looks again whenever a
+subtask ends or a paused one is resumed (`activeRun.wake`). The run is
+done when nothing is running and nothing pending can start. It is
+`success` only when every subtask is: a tolerated failure still failed,
+and a subtask left `pending` — blocked, or paused — makes the run
+`failed` (`TestPausedOnlyRunIsFailed`; the old summarize let a
+paused-only run read `success`). Never-started subtasks are recorded
+`pending`, and the run error lists them (`not run: ...`).
 
-Neither `LookupTask` nor `workflow.Resolve` guesses: an ambiguous bare
-name errors with the candidates rather than picking one.
+**Subtasks bypass the supervised path.** `daemon/wfengine` spawns them
+with `executor.BuildCommand` and waits directly, never through
+`executor.Start`: a subtask that legitimately exits 1 would otherwise be
+resurrected up to `MaxRestarts` times. The cost: a running subtask is
+invisible to `pm2 list` and `pm2 logs <name>`; `pm2 monitor` shows it
+live on its task's row, and `pm2 task show` prints the run log path.
 
-### A workflow is a larger task: the task fields, where they apply
+A failed subtask is reported as a failed task (`onStageFailure`, message
+named `<key>/<subtask>`), concurrently, joined before the run journals,
+so a `--wait` caller returns only after the messages went out
+(`TestEachFailedStageNotifiesLikeATask`). A subtask goroutine recovers
+its own panic (`runStageSafe`).
 
-`workflow.Config` carries the task fields with the task names and
-meanings wherever one can apply to a graph of stages:
+#### The verbs, routed by target
 
-| Task field | On a workflow |
-| --- | --- |
-| `namespace`, `name` | identity `namespace:name`; same namespace space as tasks (was `category`) |
-| `cron` | start a run; a fire during a run is recorded `skipped` |
-| `cron_restart` | stop the run in flight, run everything (`TriggerCronRestart`) |
-| `watch` | restart when a script stage's file changes (`TriggerWatch`) |
-| `max_restarts` | auto-retry a failed run (`TriggerAutoRestart`), default **0** |
-| `env`, `cwd`, `base_env`, `config_file` | as before |
-| `version` | probed from `package.json` above `cwd` at register |
-| `paused` | disarms cron, cron_restart, watch, and pending auto-retries |
-| `optional` | `pm2 apply` registers it paused unless `--all` / `--with` |
-| `script`, `args`, `instances` | **none** — the stages are the command; single flight is one instance |
+The task verbs are the only verbs. `ProcessManager.splitTarget` routes a
+target: `all` is every task of both kinds; a name with `/` is the
+engine's; otherwise both are asked, and a bare name both answer to is an
+error naming the clash rather than a guess; a namespace covers the tasks
+with subtasks in it too (`TestTaskVerbsRouteByTarget`).
 
-Four decisions inside that table:
+| Verb | Task with subtasks | Subtask |
+| --- | --- | --- |
+| `restart` | stop the run in flight, start a new run of everything | stop the run in flight, start a new run (`BasedOn` the latest): the subtask (each in a group) and its transitive downstream reset; other successes carried (`CarriedFrom`); everything else unfinished runs too |
+| `stop` | stop the run in flight | stop the run it belongs to |
+| `pause` | disarm `cron` + `watch`, stop the run | hold it `pending`, read live by the run in flight |
+| `resume` | re-arm (starts no run) | release it; the run in flight is nudged |
+| `delete` | stop the run, then unregister | refused — siblings' `depends_on` would dangle |
 
-- **`max_restarts` defaults to 0, not the task's 15.** A crashed
-  service is down until restarted; a failed run has already been
-  reported, and re-running a stage repeats its side effects. The retry
-  is a `Retry` (successes carried), counted per workflow and reset by
-  any run that is not itself an auto-retry; `Status.Restarts` exposes
-  it (`TestMaxRestartsRetriesAFailedRun`).
-- **`watch` follows the script-stage files, never `cwd`.** A task
-  watches its script; a workflow's code is its script stages. Watching
-  `cwd` was rejected because stages write into it, and a run that
-  restarts itself on its own output never finishes. Only an absolute
-  path (what `Normalize` makes of `./x`) is a file `bash -c` would run.
-- **`cron_restart` lives beside `cron` in the engine's own scheduler**,
-  keyed `<key>#cron_restart`; `disarm` removes both and the watchers.
-- **`optional` keeps the app rule: re-applying never resumes.** The
-  daemon keeps a known workflow's paused state; only a new one takes
-  the `Paused` the CLI sent, unless `WorkflowReq.ApplyPaused`
-  (`--follow-optional`) says the policy decides.
+There is no retry: restarting the subtask that failed is one
+(`TestRestartingTheFailedSubtaskIsTheRetry`). A restart of a run already
+journaled never rewrites it — the new run has a new ID — so the journal
+stays append-only. `--wait` rides on `CmdRestart` as `WorkflowReq.Wait`;
+the RPC returns the run when exactly one task with subtasks was
+addressed. Restarting a paused subtask is refused.
 
-Every run also writes **its own log** (`runhistory.RunLogName`,
-`<workflow>.<run-id>.log`): the run's events and each stage's output
-teed through `linePrefixer`, which emits whole lines only so concurrent
-stages never split each other's lines. `WorkflowRecord.Log` names it.
+Pause is daemon state, not configuration. `Config.Paused` and
+`Stage.Paused` live in `workflows/dump.json`; `carryPaused` copies them
+onto a re-registered definition by full path (`PausedPaths` /
+`ApplyPaused`), so `pm2 apply` never resumes anything
+(`TestPauseSurvivesReapply`). A new definition keeps the `Paused` the CLI
+sent (`optional`), unless `WorkflowReq.ApplyPaused` (`--follow-optional`).
 
-### Workflow cycles: four guards
+#### Cycle guards: three remain
 
-1. **Static.** `workflow.CheckAcyclic` colours an iterative DFS over the
-   declared `stage.workflow` edges and reports the loop itself
-   (`ci:a -> ci:b -> ci:a`). Traversal is key-sorted so the message
-   cannot drift with map iteration order. Two call sites with different
-   authority: `config.postProcess` (one file, fast feedback) and
-   `Engine.Register` over `existing ∪ incoming` — **that one binds**,
-   because a stage may reference a workflow declared elsewhere.
-2. **Ancestry + depth.** Each run carries its chain; a nested call to a
-   key already on it fails that stage. `MaxNestingDepth = 8` bounds a
-   pathological-but-legal chain.
-3. **Inherited chain.** A stage process gets `workflow.ChainEnv`
-   (`PM2_WORKFLOW_CHAIN`, the run's ancestry as JSON); the CLI's
-   run-starting verbs send it back as `WorkflowReq.Chain`, and
-   `Engine.start` / `retry` / `Restart` refuse a key already on it via
-   `workflow.CheckChain` — `Restart` before it stops anything, or a
-   stage restarting its own ancestor would cancel itself. This is the
-   only guard for a **fire-and-forget** loop (`ping` calls `pong` without
-   `--wait`, `pong` calls `ping` after `ping` finished): no two runs ever
-   overlap, so single flight never sees it. A chain can only make the
-   daemon refuse, so unlike a trigger it is safe to accept from a CLI.
-   An auto-retry inherits the failed run's chain.
-4. **Single flight.** One run per workflow at a time.
+Inline nesting cannot loop, and no subtask references anything outside
+its siblings, so the cross-workflow DFS, the nested-call ancestry check,
+and `MaxNestingDepth` are gone. What remains:
 
-The webhook carries no chain. On a public unauthenticated webhook,
-single flight is the only thing bounding what a remote caller can
-start — `daemon/wfengine/doc.go` says so, because it otherwise reads as
-a mere overlap nicety and will be "simplified" away.
-
-Single flight answers differently by trigger, deliberately: a **cron**
-fire records `skipped` and returns (identical to `triggerCron`'s overlap
-guard — a workflow that runs longer than its interval should run _late_,
-not be truncated and restarted from stage 1), while a **manual, webhook,
-or nested** trigger gets `ErrRunInProgress` with the live run ID, because
-someone is waiting for the answer. No queue: an in-memory one would
-silently lose work on restart, which is worse than an honest 409.
+1. **Sibling DAG.** `checkSiblingGraph` rejects `a -> b -> a` among
+   siblings at validation, naming the loop by full path.
+2. **Inherited chain.** A subtask process gets `workflow.ChainEnv`
+   (`PM2_WORKFLOW_CHAIN`, the run's ancestry as JSON);
+   `pm2 task restart` sends it back as `WorkflowReq.Chain`, and
+   `Engine.Restart` / `start` refuse a key already on it — before
+   stopping anything, or a subtask restarting its own task would cancel
+   itself. This is the only guard for a fire-and-forget loop (`a`'s
+   subtask restarts `b` without waiting, `b`'s restarts `a`): the runs
+   never overlap, so single flight never sees it. A chain can only make
+   the daemon refuse, so it is safe to accept from a CLI.
+3. **Single flight.** One run per task at a time. A cron fire that finds
+   one records `skipped` and returns — a task that runs longer than its
+   interval runs late, it is never truncated; an explicit restart stops
+   the run in flight instead. No queue: an in-memory one would silently
+   lose work on restart.
 
 A run's context is created when it **claims** the slot, not when
-`execute` starts. A run is reachable by `StopRun` the moment it holds the
-slot; a cancel still a no-op at that point made `StopRun` silently do
-nothing and then block until the stage ended on its own.
+`execute` starts, so a stop reaching it a moment later is never a no-op.
+The engine holds **its own** `cron.Scheduler`: `stopProcess` removes
+entries by a flat key, and sharing would let a process operation disarm
+a task's schedule.
 
-The engine holds **its own** `cron.Scheduler`. `stopProcess` removes
-scheduler entries by a flat string key, so a task in a namespace
-sharing a workflow's `namespace:name` would let `pm2 task stop`
-silently disarm that workflow's schedule.
+#### Shutdown journals what it ended
 
-### The wizard authors the whole file, workflows included
+`Engine.Close` (called from `KillAll`) stops the scheduler and watchers,
+cancels every run in flight, and waits — bounded by `closeGrace` — for
+each to journal as `cancelled`. Without it, the subtask lines already
+written would sit in the journal with no summary claiming them
+(`TestCloseJournalsTheRunsItEnds`). `Engine.Load` drops a definition that
+no longer validates — a dump in the old shape — and names it in the
+daemon log so the operator re-applies its file.
 
-`pm2 wizard` collects a `workflows:` block after the apps and writes
-both into one document. The collect -> merge -> render -> write pipeline
-carries a single `wizard.Ecosystem` value rather than a widening
-parameter list, because the two blocks are not independent: a `task:`
-stage names an app declared a few questions earlier.
+### The wizard authors the whole file
 
-Five boundaries:
+`pm2 wizard` collects the script tasks, then optional tasks with
+subtasks, into one `wizard.Ecosystem`, and renders them into one `apps:`
+list (script tasks first, as `pm2 apply` registers them).
 
-- **Workflows are asked last, and that is the feature.** The stage
-  pickers offer the apps and workflows the document already holds —
-  `Ecosystem.TaskKeys()` returns the exact `namespace:name` strings
-  `LookupTask` resolves against, so the common case never asks anyone to
-  recall a key. Asking first would leave both pickers empty. A menu is
-  offered only when there is something to offer; otherwise the prompt
-  degrades to a required line, since a reference may legitimately name a
-  task registered from another file.
 - **The wizard refuses to write a document it knows `pm2 apply` will
-  reject.** `validateDocument` runs `workflow.ValidateAll` _before_ the
-  preview, so a cycle or a nameless workflow fails with nothing written
-  (regression test: `TestWriteEcosystemFileRejectsCycle`). A dangling
-  task or workflow reference is only a warning, for the same reason the
-  daemon's registration check is the binding one: the target may live in
-  another file.
-- **Structural answers are required where they are asked.** A stage with
-  no script and no reference is not a stage, so `promptRequiredLine`
-  refuses it in the loop; deferring to `Validate` would discard every
-  other answer the user had already given. `promptDuration` rejects an
-  unparseable timeout the same way.
-- **Only script stages are asked for args, env, and CWD.** `Validate`
-  rejects those keys on a task or workflow stage, so prompting for them
-  would invite an answer the file cannot legally carry.
-- **The renderers project, never marshal.** `renderedWorkflow` lists its
-  fields one by one exactly as `renderedApp` does, so `ConfigFile` and
-  `BaseEnv` — the CLI's snapshot of the operator's shell environment —
-  cannot reach a file people commit (`TestRenderedWorkflowOmitsRuntimeFields`).
-  The `workflows:` key is omitted entirely when none are declared, and a
-  stage CWD equal to its workflow's is dropped rather than written back
-  as a pin, because `Normalize` re-derives it.
+  reject.** `validateDocument` checks the naming rule for both kinds, key
+  uniqueness, and `workflow.ValidateAll` _before_ the preview, so a
+  sibling cycle fails with nothing written
+  (`TestWriteEcosystemFileRejectsCycle`).
+- **It asks for script subtasks only, in declaration order.** A group, or
+  a `depends_on` other than the previous subtask, is an edit to the
+  written file; the renderer round-trips both (`TestRenderedTaskReloads`).
+  A subtask with no script is refused in the loop.
+- **The renderers project, never marshal.** `renderedWorkflow` /
+  `renderedStage` list their fields one by one exactly as `renderedApp`
+  does, so `ConfigFile` and `BaseEnv` cannot reach a file people commit
+  (`TestRenderedWorkflowOmitsRuntimeFields`). A subtask CWD equal to its
+  task's is dropped rather than written back as a pin.
 
-Merging follows the daemon's identities: apps by name, workflows by
-`namespace:name`. Two workflows sharing a name in different namespaces
-both survive, exactly as they would in the registry. `--yes` synthesizes
-no workflow — a default app is a runnable placeholder, but a workflow
-with an invented stage would be a command nobody asked to run.
+Merging follows the daemon's identities: script tasks by name, tasks
+with subtasks by `namespace:name`. `--yes` synthesizes no task with
+subtasks — a subtask nobody asked for would be a command nobody asked to
+run.
 
 ### Run history: the journal holds finished runs
 
 `runhistory` keeps two append-only JSONL journals, one line per
-**finished** run, plus a line for a fire that produced no run at all
-(`cron_skip`, `launch_fail`). The invariant: _the journal records what
+**finished** task run, plus a line for a fire that produced no run at all
+(`cron_skip`, `launch_fail`). A run of a task with subtasks is several
+lines: one `subtask` line per subtask as it finishes (and one for each
+that never ran, at the end), then one `workflow` summary line with no
+stages. `RecentWorkflows` / `WorkflowRun` fold them back into one
+`WorkflowRecord` with `Stages` filled, so no reader sees the split. One
+line per subtask keeps every line far under the 4 KiB cap however large
+the tree, and a subtask that finished before a crash is on disk. Every
+line of a run goes into the day file of the run's **start** — the date
+its run ID carries — so `WorkflowRun` opens one file even for a run that
+crossed midnight (`TestSubtaskLinesFoldIntoTheirRun`). The invariant: _the journal records what
 finished, the daemon reports what is running._ A JSONL line cannot be
 updated, so recording at start would mean either a fold on every read or
 a file that is not really append-only.
@@ -865,7 +831,7 @@ to be running.
   report every killed job as a success. Pinned by
   `TestExitCodeUnknownIsNotZero`.
 - Journals are `0600`, not `dump.json`'s `0644`: no other process reads
-  them, and the workflow journal stores caller-supplied webhook params.
+  them, and they hold every command line pm2 ran.
 - No `fsync`. A per-minute cron task would mean a disk flush every
   minute forever for an observability artifact. `O_APPEND` + one
   `write(2)` already survives a process crash, and a record is capped at
@@ -929,14 +895,14 @@ console rather than a product surface, and bound LAN-wide because it is
 meant to be opened from a phone or a second machine. It also overrides
 `plans/2026-07-23-pm2-event-stream.md` §1.4's "no built-in public HTTP"
 clause, and only that clause, and only as far as the LAN: there is still
-no OAuth, no TLS, no credential store, and no webhook registry (a
-workflow definition _is_ its registration). The two planes stay
+no OAuth, no TLS, and no credential store. The two planes stay
 different in kind: the event socket is a push plane for programs, this
 is a pull plane for a person with a browser.
 
 What it means concretely: anyone on the network who can reach the port
-can trigger a workflow, and a stage runs a shell command. Treat
-reachability to 8502 as equivalent to shell access. The daemon logs a
+can read every task's configuration, run history, and logs. The plane
+is read-only — the webhook that once let it start a run is gone. The
+daemon logs a
 `WARN` naming the address and the absence of authentication on every
 start, the dashboard states it on the page, and `pm2 daemon status`
 prints it.
@@ -953,16 +919,14 @@ Five boundaries hold it in place:
   `ProcessInfo` grows a field.
 - **The bind address is not the boundary, so `guard.go` is not
   decoration.** A page on another site, opened by anyone on this
-  network, can POST here from their own browser — the attacker cannot
-  read the reply, but the workflow runs. Every route (not just the
-  webhook: the read routes expose the task table and its configuration)
+  network, can send requests here from their own browser. Every route
+  (the read routes expose the task table and its configuration)
   requires either no `Origin` at all, which is every non-browser client,
   or one matching the `Host` the request was addressed to. That works
   for a LAN name, a LAN IP, or localhost without enumerating any of
   them, and costs curl and CI nothing.
-- **No task-mutating route.** The webhook carries the risk the product
-  asked for; restart or delete would let any reachable host stop the
-  user's services, which nobody asked for.
+- **No mutating route at all.** Start, restart, or delete would let any
+  reachable host run or stop the user's tasks, which nobody asked for.
 - **A bind failure degrades, never fails.** The socket is the daemon's
   identity and is already claimed; exiting because a UI port is busy
   would stop every managed process for a dashboard nobody may be
@@ -1026,39 +990,35 @@ list updates without waiting for the next tick. The `p` key is a pause/resume
 toggle (`pauseOrResume()` picks `CmdResume` when the selected row is `paused`,
 else `CmdPause`), so the same key suspends and reactivates a cron task.
 
-#### Workflows are rows of their namespace
+#### Tasks with subtasks are rows of their namespace
 
-A workflow is a larger task — a graph of task runs — so it is listed
-with the tasks, not on a tab of its own. The chip strip holds the
-namespaces of processes and workflows alike; a namespace's rows are
-its processes, then its workflows (`◆`), and one cursor (`selected`)
-walks both. The column that carries a process's uptime carries a
-workflow's state, because a workflow is idle by design between
-triggers and its last outcome is the number a reader wants.
+A task with subtasks is listed with the script tasks of its namespace,
+after them, marked `◆`; one cursor (`selected`) walks both. The column
+that carries a script task's uptime carries its state, because it is
+idle by design between runs and its last outcome is the number a reader
+wants.
 
-- **The right pane follows the row kind.** A process row shows its
-  fields above its log; a workflow row shows the task fields that apply
-  to a workflow, its stages with their state, and a log tail below.
-- **The log follows the layer.** On the workflow it is the run's own
-  log (every stage's output, prefixed with the stage, plus the run's
-  events); after `⏎` it is the selected stage's log in the same run.
-  The paths come from the daemon (`Status.LogFile` / `StageLogs`), as
-  a task's `LogFile` does, so the TUI never derives one. A stage with
-  no log in that run (never reached, or carried over by a retry) says
-  so instead of showing "no log entries".
+- **The right pane follows the row kind.** A `◆` row shows the fields
+  that apply to a task with subtasks, then every subtask of the
+  flattened list (`Status.Subtasks()`) by full name with its state,
+  dependencies, and tolerations, and a log tail below.
+- **The log follows the layer.** On the task it is the run's own log
+  (every subtask's output, prefixed with the subtask, plus the run's
+  events); after `⏎` it is the selected subtask's log in the same run.
+  The paths come from the daemon (`Status.LogFile` / `StageLogs`), so the
+  TUI never derives one. A subtask with no log in that run (never
+  reached, or carried over by a restart) says so.
 - **The cursor follows its subject, not its row number**
-  (`selectSubject`): `p:<id>` or `w:<key>`. A refresh that re-sorts or
-  inserts a row keeps the cursor — and the stage layer — on the same
-  workflow (`TestCursorFollowsTheWorkflowAcrossRefresh`).
-- **Two layers, the task keys on both.** `r` / `p` / `d` act exactly as
-  on a process row — without a confirmation, like them — plus `t`
-  (retry). In the stage layer `r` / `p` carry `WorkflowReq.Stage` and
-  `p` toggles on the stage's own `Paused`; `t` stays run-wide and `d`
-  does nothing. `workflowAction` is the whole mapping and is
-  unit-tested.
-- **A failed workflow RPC is an empty list, not a failed refresh.**
-  `doRefresh` fetches both lists; losing the process list because a
-  second RPC failed would blank the whole screen.
+  (`selectSubject`): `p:<id>` or `w:<key>`
+  (`TestCursorFollowsTheWorkflowAcrossRefresh`).
+- **Two layers, the task verbs on both.** `r` / `p` / `d` send the
+  ordinary `CmdRestart` / `CmdPause` / `CmdResume` / `CmdDelete` with the
+  task's key, or in the subtask layer its full name; `p` toggles on the
+  subtask's own `Paused`; `d` does nothing in the subtask layer. There
+  is no `t`. `workflowAction` is the whole mapping and is unit-tested.
+- **A failed list RPC for tasks with subtasks is an empty list, not a
+  failed refresh.** Losing the script tasks because a second RPC failed
+  would blank the whole screen.
 
 `model.ListWorkflows` sits beside `model.ListProcesses` for the same
 reason: both the CLI and the TUI need it, neither may import the other,
@@ -1466,21 +1426,22 @@ caller always picks an explicit verb.
 │   │   └── <task-name>.<YYYY-MM-DD>.err
 │   └── runs/       one JSONL line per finished task run
 │       └── <YYYY-MM-DD>.jsonl
-└── workflows/
-    ├── dump.json   []workflow.Config — the registered definitions
-    ├── runs/       one JSONL line per finished workflow run
-    │   └── <YYYY-MM-DD>.jsonl
-    └── logs/       one file per stage of one run
-        └── <workflow>.<run-id>.<stage>.log
+└── workflows/      tasks with subtasks
+    ├── dump.json   []workflow.Config — the registered definitions (trees)
+    ├── runs/       per run: a line per subtask, then a summary line
+    │   └── <YYYY-MM-DD>.jsonl   the day the run started
+    └── logs/
+        ├── <task>.<run-id>.log          the run log
+        └── <task>.<run-id>.<a>.<b>.log  one subtask; its path joined with "."
 ```
 
-Workflow definitions live in their own dump, not in `dump.json`. Changing
-that file's shape would fire its "format incompatible — run `pm2 delete
-all`" message on every existing installation at upgrade; and a workflow
-definition is not process state, so it needs _loading_ at boot to arm
-cron, never _replaying_.
+Tasks with subtasks live in their own dump, not in `dump.json`. The two
+files answer different boot questions: a script task is process state
+that is _replayed_ (launched again), a task with subtasks is a
+definition that is _loaded_ (its cron armed). Merging them would also
+change `dump.json`'s shape under every installation.
 
-Workflow stage logs sit outside `tasks/logs`, so `logfile.ListTasks` —
+Subtask logs sit outside `tasks/logs`, so `logfile.ListTasks` —
 and therefore `pm2 logs monitor` — never offers them for deletion, and
 its stem-grouping rule never tries to read a run ID as a rotation date.
 
@@ -1669,10 +1630,12 @@ supervises, and `pm2 logs monitor` offers only the latter for deletion.
 - Exit status reaches the daemon only as `executor.ExitInfo`. Do not
   re-derive a code from a bare `error` at a second site, and never read
   `-1` as an exit status — that is what `Known` is for.
-- A workflow stage never enters the process registry. If a change would
-  route one through `executor.Start` or `StartApp`, it would collide
-  with the key of the very task it is invoking; see the Workflows
-  section.
+- A subtask never enters the process registry and is never supervised.
+  If a change would route one through `executor.Start` or `StartApp`, it
+  would gain the crash-restart loop a one-shot execution must not have;
+  see "Only tasks".
+- Task keys are unique across both kinds. Any new path that registers a
+  task of either kind checks the other kind's keys first.
 - Colour values come from `tui/theme/palette.go` only. The `clXxx`
   re-exports in `tui/theme.go` exist for backwards compatibility inside
   the tui package; new code outside the tui/views subtree should

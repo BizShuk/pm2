@@ -79,11 +79,11 @@ func WorkflowsDir() string {
 
 // RunHistoryStore opens the run journals for reading.
 //
-// `pm2 workflow runs` and `pm2 workflow show` read them directly rather
-// than asking the daemon, for the same reason `pm2 logs monitor` reads
-// the filesystem: making something happen needs the daemon, but what
+// `pm2 task runs` and `pm2 task show` read them directly rather than
+// asking the daemon, for the same reason `pm2 logs monitor` reads the
+// filesystem: making something happen needs the daemon, but what
 // already happened is a file. History therefore survives the daemon
-// being down and outlives the workflow that produced it.
+// being down and outlives the task that produced it.
 func RunHistoryStore() *runhistory.Store {
 	return runhistory.NewStore(pm2Home())
 }
