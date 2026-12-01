@@ -104,6 +104,34 @@ func TestRunStopsAtFirstFailure(t *testing.T) {
 	}
 }
 
+func TestContinueOnErrorRunsEveryStageAndFailsRun(t *testing.T) {
+	e, _ := newTestEngine(t, nil)
+	marker := filepath.Join(t.TempDir(), "third-ran")
+	cfg := script("queue",
+		stage("one", "exit 2"),
+		stage("two", "true"),
+		stage("three", "touch "+marker+"; exit 5"))
+	cfg.ContinueOnError = true
+	mustRegister(t, e, cfg)
+
+	run, err := e.Run("ci:queue", runhistory.TriggerManual, true)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if run.Status != runhistory.StatusFailed {
+		t.Errorf("run status: want failed, got %q", run.Status)
+	}
+	if run.Stages[1].Status != runhistory.StatusSuccess {
+		t.Errorf("stage 2 must run after stage 1 failed, got %q", run.Stages[1].Status)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Error("stage 3 must have run")
+	}
+	if !strings.Contains(run.Error, `"one"`) || !strings.Contains(run.Error, `"three"`) {
+		t.Errorf("run error must name both failed stages, got %q", run.Error)
+	}
+}
+
 // TestFailingStageRunsExactlyOnce is the no-auto-restart invariant. A
 // task with MaxRestarts 15 would be resurrected fifteen times on the
 // supervised path; a stage that exits 1 is finished.

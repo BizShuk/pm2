@@ -85,6 +85,9 @@ func writeWorkflowJS(output *strings.Builder, wf renderedWorkflow) {
 	writeJSString(output, fieldIndent, "timeout", wf.Timeout)
 	writeJSString(output, fieldIndent, "cwd", wf.CWD)
 	writeJSEnv(output, fieldIndent, wf.Env)
+	if wf.ContinueOnError {
+		output.WriteString(fieldIndent + "continue_on_error: true,\n")
+	}
 
 	output.WriteString(fieldIndent + "stages: [\n")
 	for i, st := range wf.Stages {

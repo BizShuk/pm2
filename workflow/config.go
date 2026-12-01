@@ -81,6 +81,12 @@ type Config struct {
 	CWD      string            `json:"cwd,omitempty"`
 	Timeout  string            `json:"timeout,omitempty"`
 
+	// ContinueOnError runs every stage even after one fails. The run is
+	// still recorded failed when any stage failed; only the stop-at-first
+	// -failure behaviour changes. For pipelines whose later stages read
+	// state an earlier failure does not invalidate.
+	ContinueOnError bool `json:"continue_on_error,omitempty"`
+
 	ConfigFile string `json:"config_file,omitempty"`
 
 	// BaseEnv is the CLI's os.Environ() snapshot, stamped at apply time

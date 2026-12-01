@@ -25,7 +25,10 @@ type renderedWorkflow struct {
 	Timeout  string            `json:"timeout,omitempty"`
 	CWD      string            `json:"cwd,omitempty"`
 	Env      map[string]string `json:"env,omitempty"`
-	Stages   []renderedStage   `json:"stages"`
+
+	ContinueOnError bool `json:"continue_on_error,omitempty"`
+
+	Stages []renderedStage `json:"stages"`
 }
 
 func workflowForRender(wf workflow.Config) renderedWorkflow {
@@ -62,6 +65,9 @@ func workflowForRender(wf workflow.Config) renderedWorkflow {
 		Timeout:  wf.Timeout,
 		CWD:      wf.CWD,
 		Env:      wf.Env,
-		Stages:   stages,
+
+		ContinueOnError: wf.ContinueOnError,
+
+		Stages: stages,
 	}
 }

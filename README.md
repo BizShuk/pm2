@@ -518,7 +518,11 @@ you would only invoke it by hand (under `sudo`) to see its output.
 
 ### `pm2 workflow`
 
-Runs several tasks in order, stopping at the first failure. Declared in the
+Runs several tasks in order, stopping at the first failure unless the workflow
+sets `continue_on_error: true`, which runs every stage and still records the
+run `failed` when any stage failed. A failed top-level run sends one Slack
+message (same credentials as task failures) naming each failed stage with its
+last 10 log lines. Declared in the
 same ecosystem file under a `workflows:` key. A stage runs **exactly once** —
 auto-restart, `cron_restart`, `watch` and `instances` do not apply to it — so
 a stage never appears in `pm2 list`.
@@ -670,6 +674,7 @@ module.exports = {
             category: "ci",           // default "default"
             cron: "0 2 * * *",        // optional schedule
             timeout: "30m",           // default ceiling per stage
+            continue_on_error: false, // true: run every stage, fail the run overall
             env: { CI: "1" },
             stages: [
                 { name: "pull", script: "./scripts/pull.sh", args: ["--ff-only"] },

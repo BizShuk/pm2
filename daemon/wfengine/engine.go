@@ -60,6 +60,11 @@ type Engine struct {
 	// let `pm2 task stop` silently disarm a workflow's schedule.
 	scheduler *cron.Scheduler
 
+	// onFinish observes every finished run after it is journaled. The
+	// daemon uses it for failure notifications; wfengine stays unaware of
+	// how, or whether, anyone is told.
+	onFinish func(workflow.Run)
+
 	mu       sync.RWMutex
 	defs     map[string]workflow.Config
 	inflight map[string]*activeRun
@@ -77,6 +82,12 @@ func New(homeDir string, tasks TaskLookup, history *runhistory.Store) *Engine {
 		defs:      make(map[string]workflow.Config),
 		inflight:  make(map[string]*activeRun),
 	}
+}
+
+// SetOnFinish installs the finished-run observer. Call it before Load:
+// the field is read without a lock by every run.
+func (e *Engine) SetOnFinish(fn func(workflow.Run)) {
+	e.onFinish = fn
 }
 
 // Load reads the persisted definitions and arms their schedules. A

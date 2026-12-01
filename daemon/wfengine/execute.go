@@ -115,17 +115,23 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 			slog.Error("workflow run panicked", "workflow", cfg.Key(), "run_id", ar.runID(), "panic", r)
 		}
 		e.release(cfg.Key(), ar)
-		e.recordRun(ar.snapshot())
+		finished := ar.snapshot()
+		e.recordRun(finished)
+		// The observer runs before done closes so a --wait caller sees
+		// the run only after its notification went out.
+		if e.onFinish != nil {
+			e.onFinish(finished)
+		}
 		close(ar.done)
 	}()
 
 	status := runhistory.StatusSuccess
-	var runErr string
+	var failures []string
 
 	for i := range cfg.Stages {
 		if ctx.Err() != nil {
 			status = runhistory.StatusCancelled
-			runErr = "run cancelled"
+			failures = append(failures, "run cancelled")
 			e.markRemaining(ar, i, runhistory.StatusCancelled)
 			break
 		}
@@ -141,7 +147,12 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 		// lifted from the stage is true but useless at the top of a
 		// listing, where the whole question is which stage stopped it.
 		status = result.Status
-		runErr = fmt.Sprintf("stage %d (%q) %s", i+1, result.Name, describeStageFailure(result))
+		failures = append(failures, fmt.Sprintf("stage %d (%q) %s", i+1, result.Name, describeStageFailure(result)))
+		// A cancelled stage means the run itself is cancelled; only a
+		// failed stage may be stepped over.
+		if cfg.ContinueOnError && result.Status == runhistory.StatusFailed {
+			continue
+		}
 		// Remaining stages are recorded as skipped, not omitted: a
 		// reader has to see the whole declared sequence to know where it
 		// stopped, and an absent stage looks like a config that never
@@ -152,7 +163,7 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 
 	ar.update(func(run *workflow.Run) {
 		run.Status = status
-		run.Error = runErr
+		run.Error = strings.Join(failures, "; ")
 		run.EndedAt = timeNow()
 	})
 }
