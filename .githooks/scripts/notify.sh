@@ -5,7 +5,7 @@
 # 用法: scripts/notify.sh <repo-dir> <message>
 #   標題: <repo 名> <路徑 (~ 縮寫)>
 #   內文: <message>, 例如 `Installed locally`
-# terminal-notifier 優先 (全部 inf 通知共用 group `inf`, 新通知取代舊的), 否則 osascript; 非 macOS 略過。
+# terminal-notifier 優先 (全部 inf 通知共用 group `inf`, 新通知取代舊的; -execute true 讓點擊只消失不開視窗), 否則 osascript; 非 macOS 略過。
 
 set -uo pipefail
 
@@ -16,7 +16,7 @@ message="${2:?usage: notify.sh <repo-dir> <message>}"
 tilde="~" # 變數取代: /bin/bash 3.2 會把 \~ 的反斜線一起印出來
 title="$(basename "$dir") ${dir/#"$HOME"/$tilde}"
 if command -v terminal-notifier >/dev/null 2>&1; then
-	terminal-notifier -title "$title" -message "$message" -group "inf" >/dev/null 2>&1
+	terminal-notifier -title "$title" -message "$message" -group "inf" -execute "true" >/dev/null 2>&1
 else
 	osascript -e "display notification \"${message//\"/\\\"}\" with title \"${title//\"/\\\"}\"" >/dev/null 2>&1
 fi
