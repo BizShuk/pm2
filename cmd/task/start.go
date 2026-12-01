@@ -107,6 +107,12 @@ func RunTasks(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	client := cliruntime.NewCLIClient(cliruntime.SocketPath())
+	// --with may name a workflow as well as an app; each half sees only
+	// the entries that name something of its own.
+	appWith, wfWith := splitWith(cfg.Apps, cfg.Workflows, runWith)
+	if err := unknownWith(runWith, appWith, wfWith); err != nil {
+		return err
+	}
 	var selected, paused []process.AppConfig
 	if runSingle {
 		app, chooseErr := chooseSingleApp(cfg.Apps, cmd.InOrStdin(), cmd.OutOrStdout())
@@ -125,10 +131,7 @@ func RunTasks(cmd *cobra.Command, args []string) error {
 				return listErr
 			}
 		}
-		selected, paused, err = selectApps(cfg.Apps, runAll, runWith, registered)
-		if err != nil {
-			return err
-		}
+		selected, paused = selectApps(cfg.Apps, runAll, appWith, registered)
 	}
 	for _, app := range paused {
 		fmt.Fprintf(os.Stderr, "pm2: %q will be registered paused — resume it with: pm2 task resume %s\n",
@@ -184,7 +187,8 @@ func RunTasks(cmd *cobra.Command, args []string) error {
 	// --single is skipped deliberately: the user asked for one app, not
 	// for the file's whole workflow graph.
 	if !runSingle {
-		if err := registerWorkflows(cfg.Workflows, cmd.OutOrStdout()); err != nil {
+		selectWorkflows(cfg.Workflows, runAll, wfWith)
+		if err := registerWorkflows(cfg.Workflows, followOptional, cmd.OutOrStdout()); err != nil {
 			return err
 		}
 	}
@@ -212,7 +216,11 @@ func listRegistered(client *cliruntime.CLIClient) (registeredTasks, error) {
 
 // registerWorkflows sends the file's workflow definitions to the daemon
 // and prints back any non-fatal warnings.
-func registerWorkflows(workflows []workflow.Config, out io.Writer) error {
+//
+// An optional workflow arrives Paused; the daemon keeps the paused state
+// of a workflow it already holds unless applyPaused (--follow-optional)
+// says the optional policy decides.
+func registerWorkflows(workflows []workflow.Config, applyPaused bool, out io.Writer) error {
 	if len(workflows) == 0 {
 		return nil
 	}
@@ -229,7 +237,7 @@ func registerWorkflows(workflows []workflow.Config, out io.Writer) error {
 	client := cliruntime.NewCLIClient(cliruntime.SocketPath())
 	resp, err := client.Send(model.Request{
 		Command:  model.CmdWorkflowRegister,
-		Workflow: &model.WorkflowReq{Configs: workflows},
+		Workflow: &model.WorkflowReq{Configs: workflows, ApplyPaused: applyPaused},
 	})
 	if err != nil {
 		return err
@@ -242,7 +250,15 @@ func registerWorkflows(workflows []workflow.Config, out io.Writer) error {
 	if err := json.Unmarshal(resp.Payload, &result); err != nil {
 		return fmt.Errorf("decode workflow registration: %w", err)
 	}
+	paused := make(map[string]bool, len(result.Paused))
+	for _, key := range result.Paused {
+		paused[key] = true
+	}
 	for _, key := range result.Registered {
+		if paused[key] {
+			fmt.Fprintf(out, "workflow %s registered (paused) — resume it with: pm2 workflow resume %s\n", key, key)
+			continue
+		}
 		fmt.Fprintf(out, "workflow %s registered\n", key)
 	}
 	for _, warning := range result.Warnings {

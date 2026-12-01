@@ -114,15 +114,15 @@ func writeAppSummary(output io.Writer, number int, app process.AppConfig) {
 }
 
 func writeWorkflowSummary(output io.Writer, number int, wf workflow.Config) {
-	category := wf.Category
-	if category == "" {
-		category = workflow.DefaultCategory
+	namespace := wf.Namespace
+	if namespace == "" {
+		namespace = workflow.DefaultNamespace
 	}
 	fmt.Fprintf(
 		output,
 		"  -> workflow #%d: key=%s:%s stages=%d cron=%q timeout=%q\n",
 		number,
-		category,
+		namespace,
 		wf.Name,
 		len(wf.Stages),
 		wf.Cron,

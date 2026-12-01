@@ -24,6 +24,15 @@ const (
 	StatusFailed    Status = "failed"
 	StatusSkipped   Status = "skipped"
 	StatusCancelled Status = "cancelled"
+
+	// StatusPending and StatusRunning only ever describe a workflow
+	// stage. Pending is a stage whose dependencies have not all finished
+	// — including one that never will because a dependency failed — and
+	// it is what a finished run records for every stage it never
+	// started. Running exists only in a live run; the journal holds
+	// finished runs, so it never reaches disk.
+	StatusPending Status = "pending"
+	StatusRunning Status = "running"
 )
 
 // Trigger names why a run started. Task triggers are stamped by the
@@ -39,6 +48,9 @@ const (
 	TriggerRestart     = "restart"
 	TriggerWebhook     = "webhook"
 	TriggerNested      = "nested"
+	// TriggerRetry is a run that re-executes only what the previous run
+	// of the same workflow did not finish successfully.
+	TriggerRetry = "retry"
 )
 
 // TaskRecord is one line of <root>/tasks/runs/YYYY-MM-DD.jsonl.
@@ -85,6 +97,11 @@ type StageRecord struct {
 	Log        string    `json:"log,omitempty"` // basename under workflows/logs
 	ChildRunID string    `json:"child_run_id,omitempty"`
 	Error      string    `json:"error,omitempty"`
+
+	// CarriedFrom is set on a retry run's stage that was not executed
+	// because it had already succeeded: the run ID where it actually ran,
+	// whose log holds its output.
+	CarriedFrom string `json:"carried_from,omitempty"`
 }
 
 // WorkflowRecord is one line of <root>/workflows/runs/YYYY-MM-DD.jsonl.
@@ -92,12 +109,13 @@ type WorkflowRecord struct {
 	RunID string `json:"run_id"`
 	Kind  string `json:"kind"` // always KindWorkflow
 
-	Workflow string `json:"workflow"` // "<category>:<name>"
-	Category string `json:"category"`
-	Name     string `json:"name"`
-	Trigger  string `json:"trigger"`
+	Workflow  string `json:"workflow"` // "<namespace>:<name>"
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Trigger   string `json:"trigger"`
 
 	ParentRunID string `json:"parent_run_id,omitempty"`
+	BasedOn     string `json:"based_on,omitempty"` // the run whose successful stages a retry or stage restart carried over
 	Depth       int    `json:"depth,omitempty"`
 
 	StartedAt  time.Time `json:"started_at"`
@@ -108,6 +126,10 @@ type WorkflowRecord struct {
 	Params map[string]string `json:"params,omitempty"`
 	Stages []StageRecord     `json:"stages"`
 	Error  string            `json:"error,omitempty"`
+
+	// Log is the basename of the run's own log in the workflow log
+	// directory; see RunLogName. Empty for a record that produced no run.
+	Log string `json:"log,omitempty"`
 
 	// Truncated marks a record that exceeded maxRecordBytes and had its
 	// params and per-stage detail dropped so the line stays a single

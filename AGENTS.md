@@ -230,6 +230,8 @@ pm2/
 │   │   ├── doc.go            why stages bypass the supervised path, and why
 │   │   │                     single flight is the real cycle guard
 │   │   ├── engine.go         Engine + TaskLookup + claim/release + persist
+│   │   ├── control.go        restart / retry / pause / resume, on the
+│   │   │                     workflow and on one stage
 │   │   ├── execute.go        the stage loop, ancestry guard, panic containment
 │   │   ├── stage.go          one-shot spawn + Wait + ExitInfo + timeout
 │   │   └── cron.go           its own scheduler; skip records
@@ -263,9 +265,10 @@ pm2/
 │   ├── query.go              RecentTasks / RecentWorkflows / WorkflowRun
 │   ├── retention.go          Prune — runs on rollover, so no ticker
 │   └── files.go              day-file discovery, newest first
-├── workflow/                 linear-orchestration domain; leaf package
+├── workflow/                 stage-graph orchestration domain; leaf package
 │   ├── config.go             Config / Stage / StageKind + Normalize/Validate
-│   ├── graph.go              CheckAcyclic (sorted DFS) + Resolve + DanglingRefs
+│   ├── graph.go              CheckAcyclic (sorted DFS) + checkStageGraph +
+│   │                         Resolve + DanglingRefs
 │   ├── run.go                runtime Run / StageRun / Status + Record()
 │   └── paths.go              Dir / DumpPath
 ├── logfile/                  managed-log domain; no daemon/TUI dependency
@@ -282,7 +285,7 @@ pm2/
 │   ├── list.go               ListProcesses — CmdList + decode; the one path
 │   │                         both cmd/ and tui/ use, never auto-starts a daemon
 │   ├── workflow_list.go      ListWorkflows — CmdWorkflowList + decode; the
-│   │                         same contract, for the monitor's workflow tab
+│   │                         same contract, for the monitor's workflow rows
 │   └── protocol_test.go      Unit tests for protocol structures and serialization
 ├── process/
 │   ├── app_config.go         shared static AppConfig and normalization
@@ -325,7 +328,8 @@ pm2/
 └── tui/
     ├── model.go              Bubbletea Model — controller: Update event branches,
     │                         Cmd dispatch, View() delegates to tui/views;
-    │                         owns the tab strip and the workflow scope
+    │                         owns the namespace strip and the one cursor over
+    │                         processes ++ workflows
     ├── metrics.go            host-metric message types + re-arm tick; sampling
     │                         itself belongs to sysmon
     ├── theme.go              Re-exports the palette from tui/theme as clXxx vars
@@ -348,8 +352,8 @@ pm2/
     │   ├── footer.go         RenderFooter (key hints) + RenderHostMetricsLines
     │   ├── detail.go         RenderDetail — right-panel param table
     │   ├── logs.go           RenderLogs — right-panel log tail
-    │   ├── workflow.go       RenderWorkflowPane + RenderWorkflowDetail — the
-    │   │                     workflow tab's rows and its stage sequence
+    │   ├── workflow.go       workflow row of the task list, RenderWorkflowDetail
+    │   │                     (task fields + stage sequence), log title
     │   ├── log_browser.go    RenderLogBrowser — log manager screens
     │   ├── dashboard.go      DashboardContext + RenderDashboard layout, header,
     │   │                     footer, list rows, scroll window
@@ -530,7 +534,9 @@ resolves to `pm2 task restart` and `pm2 d status` resolves to
 | `pm2 task resume <target>`  | none                 |
 | `pm2 task delete <target>`  | none                 |
 
-`pm2 workflow` owns the workflow verbs (`list`, `run`, `runs`, `show`)
+`pm2 workflow` owns the workflow verbs (`list`, `run`, `restart`,
+`retry`, `pause`, `resume`, `runs`, `show`; `--stage` takes the first
+three verbs down to one stage)
 and `pm2 web` opens the dashboard. Neither takes a short alias, and
 neither promotes a verb to the root.
 
@@ -619,12 +625,59 @@ normalized app expands a `~` log path first, which pins the developer's real
 `HOME` in that cache and makes the test's own `t.Setenv("HOME", ...)` a
 no-op — a test-ordering trap, not a product bug.
 
-### Workflows: linear stages that run exactly once
+### Workflows: a stage graph whose stages run exactly once
 
-A workflow (`workflows:` in the ecosystem file) runs stages in order and
-stops at the first failure. Success is exit code 0 and nothing else. A
-stage is one of `script` (inline command), `task` (run a registered
-task's command once), or `workflow` (run another workflow inline).
+A workflow (`workflows:` in the ecosystem file) is a dependency graph of
+stages. Success is exit code 0 and nothing else. A stage is one of
+`script` (inline command), `task` (run a registered task's command
+once), or `workflow` (run another workflow inline).
+
+`Engine.execute` is a check round driven by completions: whenever a stage
+ends, every `pending` stage whose dependencies are all satisfied starts
+on its own goroutine. Four boundaries:
+
+- **Absent `depends_on` means "the previous stage".** `Config.Dependencies`
+  derives it, so a plain list still runs in declaration order; `[]` is an
+  explicit root. The field is `omitzero`, not `omitempty`, because the two
+  must survive the dump round trip as different values
+  (`TestDependsOnRoundTripsNilVersusEmpty`).
+- **Failure tolerance is decided by the dependent.** `continue_on_error`
+  is a list on the waiting stage naming which of its dependencies may
+  fail (`Config.Tolerates`). One failed stage can feed a consumer that
+  lives without it and one that cannot, so a per-stage "my failure is
+  soft" flag would be the wrong owner. The failed stage stays `failed`;
+  `cancelled` is never tolerated. Validation rejects an entry that is
+  not one of the stage's effective dependencies. The run is `success`
+  only when every stage is.
+- **Never-started stages are recorded `pending`**, not omitted, and the
+  run error lists them (`not run: ...`), so a reader sees where the graph
+  stopped.
+- **Operations come in two layers** (`daemon/wfengine/control.go`).
+  Workflow: `Restart` (stop the run, run all), `Retry` (carry the last
+  run's successes, run the rest), `Pause` / `Resume` (schedule; pause
+  also stops the run). Stage: `RestartStage` (the stage plus
+  `Config.Downstream`, other successes carried) and `PauseStage` /
+  `ResumeStage`. Retry and stage restart share `rerun`; a carried stage
+  is `success` with `CarriedFrom` naming the run that actually ran it,
+  and the run's `BasedOn` names the run it was seeded from.
+- **Pause is daemon state, not configuration.** `Config.Paused` and
+  `Stage.Paused` live in `workflows/dump.json`; `carryPaused` copies
+  them onto every re-registered definition, so `pm2 apply` never
+  resumes anything — the rule `pm2 task pause` already follows
+  (`TestPauseSurvivesReapply`). A paused stage is not run and not
+  skipped: it stays `pending`, and so does its downstream.
+- **A failed stage is reported as a failed task.** `onStageFailure`
+  fires per failed script/task stage while the run is in flight; the
+  daemon sends the `PM2 Task Failed` message with the workflow, run,
+  and stage as metadata (`TestEachFailedStageNotifiesLikeATask`).
+  Notifications run concurrently and are joined before the run
+  journals, so a `--wait` caller returns only after they went out. A
+  `workflow:` stage is not reported; its child's stages were.
+- **A stage goroutine recovers its own panic** (`runStageSafe`). `execute`'s
+  recover covers only its own goroutine; a stage panic would otherwise
+  take the daemon down. Two stages calling the same child workflow at
+  once collide on single flight, and the second fails with
+  `ErrRunInProgress` — by design.
 
 **Stages bypass the supervised path.** `daemon/wfengine` spawns them with
 `executor.BuildCommand` and waits directly, never through
@@ -641,8 +694,9 @@ exits 1 would otherwise be resurrected up to `MaxRestarts` times after a
 
 The cost: a running stage is invisible to `pm2 list` and to
 `pm2 logs <name>`. `pm2 workflow list` shows the run in flight,
-`pm2 monitor`'s workflow tab shows it live, and `pm2 workflow show`
-prints the stage log path, which `tail -f` reads.
+`pm2 monitor` shows it live on the workflow's row with the run log
+tailing beneath, and `pm2 workflow show` prints the run log path,
+which `tail -f` reads.
 
 A `task:` stage takes only `Script` / `Args` / `Env` / `CWD` / `BaseEnv`
 and **ignores** `Instances`, `Cron`, `CronRestart`, `Watch`,
@@ -653,7 +707,50 @@ supervised, which has no meaning for one execution. Regression test:
 Neither `LookupTask` nor `workflow.Resolve` guesses: an ambiguous bare
 name errors with the candidates rather than picking one.
 
-### Workflow cycles: three guards, one of which does the work
+### A workflow is a larger task: the task fields, where they apply
+
+`workflow.Config` carries the task fields with the task names and
+meanings wherever one can apply to a graph of stages:
+
+| Task field | On a workflow |
+| --- | --- |
+| `namespace`, `name` | identity `namespace:name`; same namespace space as tasks (was `category`) |
+| `cron` | start a run; a fire during a run is recorded `skipped` |
+| `cron_restart` | stop the run in flight, run everything (`TriggerCronRestart`) |
+| `watch` | restart when a script stage's file changes (`TriggerWatch`) |
+| `max_restarts` | auto-retry a failed run (`TriggerAutoRestart`), default **0** |
+| `env`, `cwd`, `base_env`, `config_file` | as before |
+| `version` | probed from `package.json` above `cwd` at register |
+| `paused` | disarms cron, cron_restart, watch, and pending auto-retries |
+| `optional` | `pm2 apply` registers it paused unless `--all` / `--with` |
+| `script`, `args`, `instances` | **none** — the stages are the command; single flight is one instance |
+
+Four decisions inside that table:
+
+- **`max_restarts` defaults to 0, not the task's 15.** A crashed
+  service is down until restarted; a failed run has already been
+  reported, and re-running a stage repeats its side effects. The retry
+  is a `Retry` (successes carried), counted per workflow and reset by
+  any run that is not itself an auto-retry; `Status.Restarts` exposes
+  it (`TestMaxRestartsRetriesAFailedRun`).
+- **`watch` follows the script-stage files, never `cwd`.** A task
+  watches its script; a workflow's code is its script stages. Watching
+  `cwd` was rejected because stages write into it, and a run that
+  restarts itself on its own output never finishes. Only an absolute
+  path (what `Normalize` makes of `./x`) is a file `bash -c` would run.
+- **`cron_restart` lives beside `cron` in the engine's own scheduler**,
+  keyed `<key>#cron_restart`; `disarm` removes both and the watchers.
+- **`optional` keeps the app rule: re-applying never resumes.** The
+  daemon keeps a known workflow's paused state; only a new one takes
+  the `Paused` the CLI sent, unless `WorkflowReq.ApplyPaused`
+  (`--follow-optional`) says the policy decides.
+
+Every run also writes **its own log** (`runhistory.RunLogName`,
+`<workflow>.<run-id>.log`): the run's events and each stage's output
+teed through `linePrefixer`, which emits whole lines only so concurrent
+stages never split each other's lines. `WorkflowRecord.Log` names it.
+
+### Workflow cycles: four guards
 
 1. **Static.** `workflow.CheckAcyclic` colours an iterative DFS over the
    declared `stage.workflow` edges and reports the loop itself
@@ -665,14 +762,23 @@ name errors with the candidates rather than picking one.
 2. **Ancestry + depth.** Each run carries its chain; a nested call to a
    key already on it fails that stage. `MaxNestingDepth = 8` bounds a
    pathological-but-legal chain.
-3. **Single flight.** One run per workflow at a time.
+3. **Inherited chain.** A stage process gets `workflow.ChainEnv`
+   (`PM2_WORKFLOW_CHAIN`, the run's ancestry as JSON); the CLI's
+   run-starting verbs send it back as `WorkflowReq.Chain`, and
+   `Engine.start` / `retry` / `Restart` refuse a key already on it via
+   `workflow.CheckChain` — `Restart` before it stops anything, or a
+   stage restarting its own ancestor would cancel itself. This is the
+   only guard for a **fire-and-forget** loop (`ping` calls `pong` without
+   `--wait`, `pong` calls `ping` after `ping` finished): no two runs ever
+   overlap, so single flight never sees it. A chain can only make the
+   daemon refuse, so unlike a trigger it is safe to accept from a CLI.
+   An auto-retry inherits the failed run's chain.
+4. **Single flight.** One run per workflow at a time.
 
-**Only the third one holds.** A stage's shell script calling
-`pm2 workflow run` or the webhook arrives as a brand-new request with an
-empty chain, which the first two cannot see. On a public unauthenticated
-webhook it is also the only thing bounding what a remote caller can
-start. `daemon/wfengine/doc.go` says so, because it otherwise reads as a
-mere overlap nicety and will be "simplified" away.
+The webhook carries no chain. On a public unauthenticated webhook,
+single flight is the only thing bounding what a remote caller can
+start — `daemon/wfengine/doc.go` says so, because it otherwise reads as
+a mere overlap nicety and will be "simplified" away.
 
 Single flight answers differently by trigger, deliberately: a **cron**
 fire records `skipped` and returns (identical to `triggerCron`'s overlap
@@ -689,8 +795,8 @@ nothing and then block until the stage ended on its own.
 
 The engine holds **its own** `cron.Scheduler`. `stopProcess` removes
 scheduler entries by a flat string key, so a task in a namespace
-colliding with a workflow category would let `pm2 task stop` silently
-disarm a workflow's schedule.
+sharing a workflow's `namespace:name` would let `pm2 task stop`
+silently disarm that workflow's schedule.
 
 ### The wizard authors the whole file, workflows included
 
@@ -734,7 +840,7 @@ Five boundaries:
   as a pin, because `Normalize` re-derives it.
 
 Merging follows the daemon's identities: apps by name, workflows by
-`category:name`. Two workflows sharing a name in different categories
+`namespace:name`. Two workflows sharing a name in different namespaces
 both survive, exactly as they would in the registry. `--yes` synthesizes
 no workflow — a default app is a runnable placeholder, but a workflow
 with an invented stage would be a command nobody asked to run.
@@ -920,39 +1026,39 @@ list updates without waiting for the next tick. The `p` key is a pause/resume
 toggle (`pauseOrResume()` picks `CmdResume` when the selected row is `paused`,
 else `CmdPause`), so the same key suspends and reactivates a cron task.
 
-#### The workflow tab
+#### Workflows are rows of their namespace
 
-The chip strip is a tab strip: the namespaces, then one trailing
-`Workflows` chip that `←`/`→` reaches like any other. A workflow **is**
-a task — a composition of them — but one that runs only when triggered
-or scheduled, so it gets a tab rather than rows in the process table,
-where `pid`, `uptime`, `cpu`, and `mem` would read `—` on every row
-forever. The pane trades uptime for the last outcome, which is the
-number a reader actually wants from something that is idle by design
-between fires.
+A workflow is a larger task — a graph of task runs — so it is listed
+with the tasks, not on a tab of its own. The chip strip holds the
+namespaces of processes and workflows alike; a namespace's rows are
+its processes, then its workflows (`◆`), and one cursor (`selected`)
+walks both. The column that carries a process's uptime carries a
+workflow's state, because a workflow is idle by design between
+triggers and its last outcome is the number a reader wants.
 
-- **Scope is the cursor's position, never the label.** The workflow tab
-  is always last, so a task namespace that happens to be called
-  `Workflows` stays an ordinary namespace.
-- **The tab empties `Procs` instead of filtering it.** It is not a
-  filter over processes; it replaces the list. That is also what makes
-  `r` / `p` / `d` safe there — there is no selected process to address
-  at all, rather than a stale one left over from the previous tab
-  (`TestWorkflowScopeClearsProcessRows`).
-- **Two cursors, deliberately.** `wfSelected` is separate from
-  `selected`, and the process clamp is skipped while the workflow tab is
-  open — clamping against an intentionally empty list would silently
-  reset the row the user returns to.
-- **The tab observes; it does not trigger.** A stage bypasses the
-  process registry, so the monitor's write keys have nothing to address,
-  and the footer advertises `pm2 workflow run` instead of keys that
-  would do nothing. Triggering from the TUI is a write path that would
-  need the dashboard's `d`-key treatment (a confirmation naming its
-  subject) before it earns a binding.
-- **A failed workflow RPC is an empty tab, not a failed refresh.**
+- **The right pane follows the row kind.** A process row shows its
+  fields above its log; a workflow row shows the task fields that apply
+  to a workflow, its stages with their state, and a log tail below.
+- **The log follows the layer.** On the workflow it is the run's own
+  log (every stage's output, prefixed with the stage, plus the run's
+  events); after `⏎` it is the selected stage's log in the same run.
+  The paths come from the daemon (`Status.LogFile` / `StageLogs`), as
+  a task's `LogFile` does, so the TUI never derives one. A stage with
+  no log in that run (never reached, or carried over by a retry) says
+  so instead of showing "no log entries".
+- **The cursor follows its subject, not its row number**
+  (`selectSubject`): `p:<id>` or `w:<key>`. A refresh that re-sorts or
+  inserts a row keeps the cursor — and the stage layer — on the same
+  workflow (`TestCursorFollowsTheWorkflowAcrossRefresh`).
+- **Two layers, the task keys on both.** `r` / `p` / `d` act exactly as
+  on a process row — without a confirmation, like them — plus `t`
+  (retry). In the stage layer `r` / `p` carry `WorkflowReq.Stage` and
+  `p` toggles on the stage's own `Paused`; `t` stays run-wide and `d`
+  does nothing. `workflowAction` is the whole mapping and is
+  unit-tested.
+- **A failed workflow RPC is an empty list, not a failed refresh.**
   `doRefresh` fetches both lists; losing the process list because a
-  second RPC failed would blank the whole screen. It also means an older
-  daemon that does not answer `workflow_list` degrades to an empty tab.
+  second RPC failed would blank the whole screen.
 
 `model.ListWorkflows` sits beside `model.ListProcesses` for the same
 reason: both the CLI and the TUI need it, neither may import the other,

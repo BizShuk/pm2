@@ -134,6 +134,27 @@ func promptPositiveInt(
 	return def, nil
 }
 
+// promptNonNegativeInt is promptPositiveInt for a count where zero is a
+// meaningful answer.
+func promptNonNegativeInt(rdr *bufio.Reader, out io.Writer, label string, def int) (int, error) {
+	defaultValue := strconv.Itoa(def)
+	for i := 0; i < 3; i++ {
+		s, err := promptLine(rdr, out, label, defaultValue)
+		if err != nil {
+			return 0, err
+		}
+		if s == "" {
+			return def, nil
+		}
+		n, parseErr := strconv.Atoi(strings.TrimSpace(s))
+		if parseErr == nil && n >= 0 {
+			return n, nil
+		}
+		fmt.Fprintln(out, "  (invalid number, try again)")
+	}
+	return def, nil
+}
+
 // promptInstances reads an instance count and defaults to one.
 func promptInstances(rdr *bufio.Reader, out io.Writer) (int, error) {
 	return promptPositiveInt(rdr, out, "Instances", process.DefaultInstances)

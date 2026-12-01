@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/bizshuk/pm2/cron"
 	"github.com/bizshuk/pm2/daemon/executor"
@@ -56,19 +58,41 @@ type Engine struct {
 
 	// scheduler is the engine's own, never the ProcessManager's.
 	// stopProcess removes scheduler entries by a flat string key, so a
-	// task in a namespace that collides with a workflow category would
+	// task in a namespace that collides with a workflow namespace would
 	// let `pm2 task stop` silently disarm a workflow's schedule.
 	scheduler *cron.Scheduler
 
-	// onFinish observes every finished run after it is journaled. The
-	// daemon uses it for failure notifications; wfengine stays unaware of
-	// how, or whether, anyone is told.
-	onFinish func(workflow.Run)
+	// onStageFailure observes every script or task stage that ends
+	// failed, while its run is still in flight. A stage is a task run,
+	// so the daemon reports it exactly as it reports a failed task;
+	// wfengine stays unaware of how, or whether, anyone is told. A
+	// workflow stage is not reported: its child's own stages already
+	// were, and a second message per level would page twice.
+	onStageFailure func(workflow.Run, workflow.StageRun)
+
+	// RestartDelay is how long a failed run waits before its automatic
+	// retry — the workflow counterpart of ProcessManager.RestartDelay.
+	// Set it before Load.
+	RestartDelay time.Duration
 
 	mu       sync.RWMutex
 	defs     map[string]workflow.Config
 	inflight map[string]*activeRun
+	// restarts counts automatic retries per workflow since its last run
+	// that was not one; retryTimers holds the one pending per workflow.
+	// Both guarded by mu.
+	restarts    map[string]int
+	retryTimers map[string]*time.Timer
+
+	// watchers holds each watching workflow's file watchers. It has its
+	// own lock: arming happens outside mu, from Register, Pause, Resume,
+	// and Delete, which may race one another.
+	watchMu  sync.Mutex
+	watchers map[string][]io.Closer
 }
+
+// DefaultRestartDelay matches the delay before a crashed task restarts.
+const DefaultRestartDelay = 30 * time.Second
 
 // New returns an engine rooted at the pm2 state directory. Nothing is
 // loaded or armed until Load runs.
@@ -79,15 +103,20 @@ func New(homeDir string, tasks TaskLookup, history *runhistory.Store) *Engine {
 		exec:      executor.NewExecutor(homeDir),
 		history:   history,
 		scheduler: cron.New(),
-		defs:      make(map[string]workflow.Config),
-		inflight:  make(map[string]*activeRun),
+
+		RestartDelay: DefaultRestartDelay,
+		defs:         make(map[string]workflow.Config),
+		inflight:     make(map[string]*activeRun),
+		restarts:     make(map[string]int),
+		retryTimers:  make(map[string]*time.Timer),
+		watchers:     make(map[string][]io.Closer),
 	}
 }
 
-// SetOnFinish installs the finished-run observer. Call it before Load:
-// the field is read without a lock by every run.
-func (e *Engine) SetOnFinish(fn func(workflow.Run)) {
-	e.onFinish = fn
+// SetOnStageFailure installs the failed-stage observer. Call it before
+// Load: the field is read without a lock by every run.
+func (e *Engine) SetOnStageFailure(fn func(workflow.Run, workflow.StageRun)) {
+	e.onStageFailure = fn
 }
 
 // Load reads the persisted definitions and arms their schedules. A
@@ -120,14 +149,15 @@ func (e *Engine) Load() error {
 }
 
 // Register upserts definitions, persists them, and re-arms every
-// schedule. It returns the keys it registered plus non-fatal warnings.
+// trigger. A workflow already registered keeps its paused state unless
+// applyPaused is set. It returns the keys it registered plus non-fatal warnings.
 //
 // A declared cycle rejects the whole batch and changes nothing: half a
 // workflow graph is not a useful intermediate state. A dangling
 // reference or an unparsable cron expression is a warning instead — the
 // target may live in another ecosystem file, and a bad schedule should
 // not stop the other workflows in the same file from registering.
-func (e *Engine) Register(cfgs []workflow.Config) ([]string, []string, error) {
+func (e *Engine) Register(cfgs []workflow.Config, applyPaused bool) ([]string, []string, error) {
 	for _, c := range cfgs {
 		if err := c.Validate(); err != nil {
 			return nil, nil, err
@@ -140,6 +170,13 @@ func (e *Engine) Register(cfgs []workflow.Config) ([]string, []string, error) {
 		merged[k] = v
 	}
 	for _, c := range cfgs {
+		if prev, known := e.defs[c.Key()]; known {
+			paused := c.Paused
+			c = carryPaused(prev, c)
+			if applyPaused {
+				c.Paused = paused
+			}
+		}
 		merged[c.Key()] = c
 	}
 	// The binding cycle check. The load-time one saw a single file; this
@@ -165,6 +202,25 @@ func (e *Engine) Register(cfgs []workflow.Config) ([]string, []string, error) {
 	return registered, e.armAll(defs), nil
 }
 
+// carryPaused copies the daemon-owned pause state of the registered
+// definition onto an incoming one: re-applying a file never resumes a
+// workflow or a stage, exactly as it never resumes a paused task. A
+// workflow registered for the first time keeps the Paused the CLI sent,
+// which is how `optional: true` arrives.
+func carryPaused(prev, next workflow.Config) workflow.Config {
+	next.Paused = prev.Paused
+	stages := make([]workflow.Stage, len(next.Stages))
+	copy(stages, next.Stages)
+	for i := range stages {
+		stages[i].Paused = false
+		if j, ok := prev.StageIndex(stages[i].Name); ok {
+			stages[i].Paused = prev.Stages[j].Paused
+		}
+	}
+	next.Stages = stages
+	return next
+}
+
 // Delete unregisters a workflow and disarms its schedule. Run history is
 // left alone: a deleted workflow's past runs are exactly what someone
 // asking "what happened last night" needs.
@@ -176,10 +232,11 @@ func (e *Engine) Delete(ref string) error {
 		return fmt.Errorf("%w: %s", ErrUnknownWorkflow, ref)
 	}
 	delete(e.defs, key)
+	delete(e.restarts, key)
 	defs := e.snapshotDefsLocked()
 	e.mu.Unlock()
 
-	e.scheduler.Remove(key)
+	e.disarm(key)
 	return e.persist(defs)
 }
 
@@ -188,20 +245,54 @@ func (e *Engine) Delete(ref string) error {
 func (e *Engine) List() []workflow.Status {
 	e.mu.RLock()
 	defs := e.snapshotDefsLocked()
-	live := make(map[string]string, len(e.inflight))
+	live := make(map[string]*activeRun, len(e.inflight))
 	for key, ar := range e.inflight {
-		live[key] = ar.runID()
+		live[key] = ar
+	}
+	e.mu.RUnlock()
+
+	e.mu.RLock()
+	restarts := make(map[string]int, len(e.restarts))
+	for k, n := range e.restarts {
+		restarts[k] = n
 	}
 	e.mu.RUnlock()
 
 	out := make([]workflow.Status, 0, len(defs))
 	for _, key := range workflow.Keys(defs) {
-		st := workflow.Status{Config: defs[key]}
-		if runID, running := live[key]; running {
-			st.Running, st.RunID = true, runID
-		} else if e.history != nil {
-			if recs, err := e.history.RecentWorkflows(runhistory.Query{Name: key, Limit: 1}); err == nil && len(recs) > 0 {
-				st.LastStatus, st.LastRunAt, st.RunID = recs[0].Status, recs[0].FinishedAt, recs[0].RunID
+		st := workflow.Status{
+			Config:      defs[key],
+			StageStatus: map[string]runhistory.Status{},
+			StageLogs:   map[string]string{},
+			Restarts:    restarts[key],
+		}
+		if ar, running := live[key]; running {
+			run := ar.snapshot()
+			st.Running, st.RunID = true, run.ID
+			st.LogFile = e.logPathOf(run.LogName)
+			for _, s := range run.Stages {
+				st.StageStatus[s.Name] = s.Status
+				if s.LogName != "" {
+					st.StageLogs[s.Name] = e.logPathOf(s.LogName)
+				}
+			}
+		} else if last, ok := e.latestRecord(key, false); ok {
+			st.LastStatus, st.LastRunAt, st.RunID = last.Status, last.FinishedAt, last.RunID
+			// A cron skip carries no stages and no log; the stages and
+			// logs shown are those of the last run that had them, and
+			// RunID names that run.
+			shown := last
+			if len(last.Stages) == 0 {
+				shown, _ = e.latestRecord(key, true)
+			}
+			if shown.RunID != "" {
+				st.RunID, st.LogFile = shown.RunID, e.logPathOf(shown.Log)
+			}
+			for _, s := range shown.Stages {
+				st.StageStatus[s.Name] = s.Status
+				if s.Log != "" {
+					st.StageLogs[s.Name] = e.logPathOf(s.Log)
+				}
 			}
 		}
 		out = append(out, st)
@@ -231,31 +322,16 @@ func (e *Engine) LiveRuns() []workflow.Run {
 // Run triggers one execution. wait blocks until the run reaches a
 // terminal state; otherwise it returns as soon as the run is claimed,
 // which is what a webhook needs.
-func (e *Engine) Run(ref, trigger string, wait bool) (workflow.Run, error) {
-	e.mu.RLock()
-	key, ok := workflow.Resolve(e.defs, ref)
-	if !ok {
-		candidates := workflow.AmbiguousRef(e.defs, ref)
-		e.mu.RUnlock()
-		if len(candidates) > 1 {
-			return workflow.Run{}, fmt.Errorf("workflow %q is ambiguous: %v", ref, candidates)
-		}
-		return workflow.Run{}, fmt.Errorf("%w: %s", ErrUnknownWorkflow, ref)
-	}
-	cfg := e.defs[key]
-	e.mu.RUnlock()
-
-	ar, err := e.claim(context.Background(), cfg, trigger, nil)
+//
+// chain is the ancestry of the stage that asked for the run, if a stage
+// did (workflow.ChainEnv); a workflow already on it is refused as a
+// cycle. Every entry point that starts a run takes it.
+func (e *Engine) Run(ref, trigger string, wait bool, chain ...string) (workflow.Run, error) {
+	cfg, err := e.resolve(ref)
 	if err != nil {
 		return workflow.Run{}, err
 	}
-
-	go e.execute(cfg, ar)
-	if !wait {
-		return ar.snapshot(), nil
-	}
-	<-ar.done
-	return ar.snapshot(), nil
+	return e.start(cfg, trigger, wait, chain, nil)
 }
 
 // StopRun cancels one run in flight.
@@ -278,14 +354,28 @@ func (e *Engine) StopRun(runID string) error {
 	return nil
 }
 
-// Close stops the scheduler. Runs in flight are left alone: the daemon
-// exits immediately after, and a half-cancelled run would record an
-// outcome less honest than no record at all.
-func (e *Engine) Close() { e.scheduler.Stop() }
+// Close stops the scheduler and the file watchers. Runs in flight are
+// left alone: the daemon exits immediately after, and a half-cancelled
+// run would record an outcome less honest than no record at all.
+func (e *Engine) Close() {
+	e.scheduler.Stop()
+	e.mu.Lock()
+	for key, t := range e.retryTimers {
+		t.Stop()
+		delete(e.retryTimers, key)
+	}
+	e.mu.Unlock()
+	e.watchMu.Lock()
+	defer e.watchMu.Unlock()
+	for key, ws := range e.watchers {
+		closeAll(ws)
+		delete(e.watchers, key)
+	}
+}
 
 // claim takes the single-flight slot for a workflow, or reports why it
 // could not.
-func (e *Engine) claim(ctx context.Context, cfg workflow.Config, trigger string, parent *activeRun) (*activeRun, error) {
+func (e *Engine) claim(ctx context.Context, cfg workflow.Config, trigger string, parent *activeRun, inherited []string) (*activeRun, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -297,7 +387,7 @@ func (e *Engine) claim(ctx context.Context, cfg workflow.Config, trigger string,
 		return nil, fmt.Errorf("%w: %d already running", ErrTooManyRuns, len(e.inflight))
 	}
 
-	ar := newActiveRun(ctx, cfg, trigger, parent)
+	ar := newActiveRun(ctx, cfg, trigger, parent, inherited)
 	e.inflight[key] = ar
 	return ar, nil
 }
@@ -351,4 +441,12 @@ func (e *Engine) recordRun(run workflow.Run) {
 
 func (e *Engine) runLogPath(name string) string {
 	return filepath.Join(runhistory.WorkflowLogsDir(e.homeDir), name)
+}
+
+// logPathOf is runLogPath for a name that may be absent.
+func (e *Engine) logPathOf(name string) string {
+	if name == "" {
+		return ""
+	}
+	return e.runLogPath(name)
 }

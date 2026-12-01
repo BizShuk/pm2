@@ -381,9 +381,8 @@ Multiple apps in one config file. Each gets its own name, schedule, and lifecycl
 
 ## Workflows
 
-A workflow runs several stages in order, stopping at the first failure. It is
-declared in the same `ecosystem.config.js`, under a new top-level `workflows:`
-key beside `apps:`.
+A workflow is a dependency graph of stages. It is declared in the same
+`ecosystem.config.js`, under a new top-level `workflows:` key beside `apps:`.
 
 A stage runs **exactly once**. Success means exit code 0 and nothing else. None
 of pm2's supervision behaviour applies to a stage — no auto-restart, no
@@ -397,27 +396,77 @@ run in flight and `pm2 workflow show` for one that finished.
 | --- | --- | --- |
 | `pm2 workflow list` | Declared workflows and their latest outcome | yes |
 | `pm2 workflow run <ref> [--wait]` | Trigger one run | yes |
+| `pm2 workflow restart <ref> [--stage s] [--wait]` | Re-run everything, or one stage + its downstream | yes |
+| `pm2 workflow retry <ref> [--wait]` | Re-run only what the last run did not finish | yes |
+| `pm2 workflow pause <ref> [--stage s]` | Disarm cron + stop the run, or hold one stage `pending` | yes |
+| `pm2 workflow resume <ref> [--stage s]` | Re-arm cron, or release a held stage | yes |
 | `pm2 workflow runs [ref] [--limit N]` | Run history, read from disk | no |
 | `pm2 workflow show <run-id> [--logs]` | One run, its stages, its output | no |
 | `pm2 web [--no-open]` | Print and open the dashboard URL | yes |
 
 `runs` and `show` read the journal directly, so history survives the daemon
-being down and outlives a workflow you deleted. Only `run` may auto-start a
-daemon — it is the only one that changes anything.
+being down and outlives a workflow you deleted. Only the verbs that change
+something may auto-start a daemon.
 
-`<ref>` is `category:name`, or a bare `name` when it is unambiguous.
+### Two layers of operations
+
+A workflow is a set of task runs, so it gets the task operations on two
+layers — the whole workflow, or one stage of it (`--stage`, or the stage list
+in `pm2 monitor`):
+
+| Verb | Workflow layer | Stage layer (`--stage <name>`) |
+| --- | --- | --- |
+| `restart` | Stop the run in flight, run every stage again | Run that stage and everything downstream of it; other stages keep their last successful result |
+| `retry` | Run only what the last run did not finish successfully (failed, cancelled, pending); successes are carried over | — (run-wide) |
+| `pause` | Disarm the cron schedule and stop the run in flight | The stage stays `pending` in later runs, and so does its downstream |
+| `resume` | Re-arm the schedule (starts no run) | Let the stage run again |
+| `delete` | Unregister the workflow | — (stages live in the ecosystem file) |
+
+Pause state belongs to the daemon: re-applying the file never resumes a paused
+workflow or stage. Pausing silences the schedule only — `run`, the webhook,
+and a nested call still start the workflow. A stage carried over by `retry` or
+a stage restart shows `success` with no new log; `pm2 workflow show` names the
+run it came from.
+
+`pm2 monitor` lists workflows in their namespace, after its processes, marked
+`◆` with their state where a process shows its uptime. On a workflow row: `r`
+restart, `t` retry, `p` pause/resume, `d` delete; the right pane shows the
+workflow's fields and stages above the run log — every stage's output in
+order, each line prefixed `[stage]`. `⏎` enters the stage list, where `↑↓`
+picks a stage, `r` restarts it with its downstream, `p` pauses/resumes it, and
+the log becomes that stage's own; `esc` returns to the run log. Each stage
+shows its status in the run in flight, or in the last run.
+
+Every failed script or task stage sends its own Slack message, exactly as a
+failed task does (same credentials, same `PM2 Task Failed` format). The task
+is shown as `<workflow>/<stage>`, with the workflow, run ID, stage position,
+trigger, exit reason, the stages not started yet, and the stage log's last 10
+lines. A `workflow:` stage is not reported itself: its child's stages
+already were.
+
+`<ref>` is `namespace:name`, or a bare `name` when it is unambiguous.
 
 ### Workflow fields
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `name` | string | — | Required; no filename to derive one from |
-| `category` | string | `"default"` | Grouping label, the workflow analogue of `namespace` |
-| `stages` | object[] | — | At least one; run in declaration order |
+| `namespace` | string | `"default"` | Same namespace space as apps; the monitor lists the workflow under it |
+| `stages` | object[] | — | At least one; started as their `depends_on` allow |
 | `cron` | string | `""` | Schedule; a fire while a run is in flight is recorded `skipped` |
+| `cron_restart` | string | `""` | Schedule that stops the run in flight and runs everything again |
+| `watch` | bool | `false` | Restart when a script stage's file (`./x`) changes; inline commands are not watched |
+| `max_restarts` | int | `0` | Auto-retry a failed run (failed stages only) after 30 s, up to N times in a row |
+| `optional` | bool | `false` | Register paused unless `--all` or `--with <name>` |
 | `env` | object | `{}` | Merged into every script stage, under the stage's own `env` |
 | `cwd` | string | ecosystem file directory | Default working directory for stages |
 | `timeout` | string | `""` | Go duration (`30m`); default ceiling for each stage |
+
+A workflow takes every task field that can apply to a graph of stages. Three
+cannot: `script` and `args` (the stages are the command) and `instances` (a
+workflow runs one run at a time). `max_restarts` defaults to `0`, not the
+task's `15`: a failed run was already reported, and retrying repeats its
+stages' side effects.
 
 ### Stage fields
 
@@ -431,6 +480,8 @@ several is a load error naming what it actually found.
 | `task` | task stage | Run a registered task's command once |
 | `workflow` | workflow stage | Run another workflow inline and wait for it |
 | `timeout` | all | Overrides the workflow's |
+| `depends_on` | all | Stage names that must finish first. Absent = the previous stage; `[]` = root |
+| `continue_on_error` | all | List of this stage's dependencies whose failure it tolerates (it still runs) |
 
 `args`, `env`, and `cwd` on a task or workflow stage are a **load error**, not
 a field that quietly does nothing: a task stage runs the referenced task's own
@@ -441,6 +492,43 @@ A `task:` stage ignores `instances`, `cron`, `cron_restart`, `watch`,
 supervised, which has no meaning for a single execution. Pairing
 `optional: true` with a `task:` stage is the intended way to declare a task
 that only ever runs as part of a workflow.
+
+### Dependencies and stage status
+
+After every stage ends, a check round starts each `pending` stage whose
+dependencies are all satisfied: `success`, or `failed` when the waiting stage
+lists that dependency in its `continue_on_error`. Stages with nothing left to
+wait for run concurrently.
+
+| Status | Meaning | Releases dependents |
+| --- | --- | --- |
+| `pending` | Not started; blocked by a failed dependency stays here | — |
+| `running` | In flight (live view only) | — |
+| `success` | Exited 0 (finished) | yes |
+| `failed` | Non-zero exit, signal, timeout, launch error | only dependents listing it in `continue_on_error` |
+| `cancelled` | Stopped with its run | no |
+
+```text
+A -> B          A success → B runs;  A failed → B stays pending
+A -> B <- C     A, C start together; B starts only after both finished
+A -> B, A -> D  A failed; B has continue_on_error: ["A"] → B runs, D stays pending
+```
+
+- No `depends_on` anywhere = the old linear behaviour: stop at first failure.
+- A failure blocks only its own downstream branch; unrelated stages carry on.
+- The decision is the dependent's: `continue_on_error` sits on the waiting
+  stage and names only its own dependencies (anything else is a load error).
+- The run is `success` only when every stage is `success`; a tolerated failure
+  still makes the run `failed`, and still sends that stage's Slack message.
+- Unknown name, self-dependency, repeated name, or a cycle is a load error.
+- Two concurrent stages calling the same child `workflow:` collide on single
+  flight; the second fails.
+
+A runnable demo (two-way join, one failure tolerated by one dependent and
+blocking another, a hard failure blocking its branch, an independent root, and
+the implicit previous-stage dependency) is
+[references/hello-world-dag.config.js](references/hello-world-dag.config.js):
+`pm2 apply` it, then `pm2 workflow run local:hello-world --wait` (it also runs daily at 17:00).
 
 ### Example
 
@@ -453,22 +541,25 @@ module.exports = {
     workflows: [
         {
             name: "nightly",
-            category: "ci",
+            namespace: "ci",
             cron: "0 2 * * *",
             timeout: "30m",
             env: { CI: "1" },
             stages: [
                 // Inline command to fast-forward pull the latest code
                 { name: "pull", script: "./scripts/pull.sh", args: ["--ff-only"] },
-                // Run registered task once without supervisor restart or schedule
+                // No depends_on: waits for the previous stage ("pull")
                 { name: "test", task: "Unit Tests - On Demand" },
-                // Run deployment workflow inline and wait for it
-                { name: "ship", workflow: "ci:deploy" }
+                // depends_on: [] → root, runs alongside "pull"
+                { name: "lint", script: "make lint", depends_on: [] },
+                // Join: run deployment workflow after "test" and "lint" ended;
+                // "ship" decides a failed "lint" does not stop it
+                { name: "ship", workflow: "ci:deploy", depends_on: ["test", "lint"], continue_on_error: ["lint"] }
             ]
         },
         {
             name: "deploy",
-            category: "ci",
+            namespace: "ci",
             stages: [
                 // Deploy application release artifacts
                 { name: "push", script: "./scripts/push.sh" }
@@ -481,15 +572,17 @@ module.exports = {
 ### Workflows calling workflows
 
 A `workflow:` stage runs the child inline and waits for it; the child's outcome
-is the stage's outcome. Three guards stop a loop:
+is the stage's outcome. Four guards stop a loop:
 
 1. A cycle among declared `workflow:` stages fails the whole `pm2 apply`,
    naming the path (`ci:a -> ci:b -> ci:a`).
 2. A nested call to a workflow already on the current chain fails that stage.
    Nesting is capped at 8 deep.
-3. **A workflow can only have one run in flight.** This is the guard that
-   actually holds, because a stage script calling `pm2 workflow run` or the
-   webhook arrives as a brand-new request the first two cannot see.
+3. A stage script calling `pm2 workflow run` / `restart` / `retry` inherits
+   the chain through `PM2_WORKFLOW_CHAIN`; re-triggering a workflow it
+   descends from is refused as a cycle, even fire-and-forget.
+4. **A workflow can only have one run in flight.** The webhook carries no
+   chain, so this is what bounds a loop through it.
 
 A cron fire that lands on a running workflow is recorded `skipped` and dropped
 — the workflow runs late rather than being truncated and restarted. An explicit

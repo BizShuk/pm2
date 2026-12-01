@@ -44,7 +44,7 @@ func TestValidateNamesWhatWasFound(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := Config{Category: "ci", Name: "w", Stages: []Stage{tt.stage}}
+			cfg := Config{Namespace: "ci", Name: "w", Stages: []Stage{tt.stage}}
 			err := cfg.Validate()
 			if err == nil {
 				t.Fatal("want an error")
@@ -70,7 +70,7 @@ func TestScriptOnlyFieldsRejectedElsewhere(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := Config{Category: "ci", Name: "w", Stages: []Stage{tt.stage}}
+			cfg := Config{Namespace: "ci", Name: "w", Stages: []Stage{tt.stage}}
 			if err := cfg.Validate(); err == nil {
 				t.Error("want an error; a silently ignored override is worse than a rejection")
 			}
@@ -86,29 +86,29 @@ func TestValidateRejectsStructuralProblems(t *testing.T) {
 	}{
 		{
 			name: "unnamed workflow",
-			cfg:  Config{Category: "ci", Stages: []Stage{{Name: "a", Script: "./x"}}},
+			cfg:  Config{Namespace: "ci", Stages: []Stage{{Name: "a", Script: "./x"}}},
 			want: "name is required",
 		},
 		{
 			name: "no stages",
-			cfg:  Config{Category: "ci", Name: "w"},
+			cfg:  Config{Namespace: "ci", Name: "w"},
 			want: "at least one stage",
 		},
 		{
 			name: "duplicate stage names",
-			cfg: Config{Category: "ci", Name: "w", Stages: []Stage{
+			cfg: Config{Namespace: "ci", Name: "w", Stages: []Stage{
 				{Name: "build", Script: "./a"}, {Name: "build", Script: "./b"},
 			}},
 			want: "repeats the name",
 		},
 		{
 			name: "bad workflow timeout",
-			cfg:  Config{Category: "ci", Name: "w", Timeout: "30 minutes", Stages: []Stage{{Name: "a", Script: "./x"}}},
+			cfg:  Config{Namespace: "ci", Name: "w", Timeout: "30 minutes", Stages: []Stage{{Name: "a", Script: "./x"}}},
 			want: "timeout",
 		},
 		{
 			name: "bad stage timeout",
-			cfg:  Config{Category: "ci", Name: "w", Stages: []Stage{{Name: "a", Script: "./x", Timeout: "soon"}}},
+			cfg:  Config{Namespace: "ci", Name: "w", Stages: []Stage{{Name: "a", Script: "./x", Timeout: "soon"}}},
 			want: "timeout",
 		},
 	}
@@ -127,7 +127,7 @@ func TestValidateRejectsStructuralProblems(t *testing.T) {
 
 func TestValidateAcceptsAWellFormedWorkflow(t *testing.T) {
 	cfg := Config{
-		Category: "ci", Name: "nightly", Timeout: "30m",
+		Namespace: "ci", Name: "nightly", Timeout: "30m",
 		Stages: []Stage{
 			{Name: "pull", Script: "./pull.sh", Args: []string{"--ff-only"}},
 			{Name: "test", Task: "unit-tests"},
@@ -170,8 +170,8 @@ func TestNormalizeDefaults(t *testing.T) {
 	cfg := Config{Name: "w", Stages: []Stage{{Script: "./a"}, {Script: "./b"}}}
 	cfg.Normalize(base)
 
-	if cfg.Category != DefaultCategory {
-		t.Errorf("category: want %q, got %q", DefaultCategory, cfg.Category)
+	if cfg.Namespace != DefaultNamespace {
+		t.Errorf("namespace: want %q, got %q", DefaultNamespace, cfg.Namespace)
 	}
 	if cfg.CWD != base {
 		t.Errorf("cwd: want %q, got %q", base, cfg.CWD)
@@ -208,8 +208,8 @@ func TestTimeoutDurationFallsBackToWorkflow(t *testing.T) {
 
 func TestValidateAllRejectsDuplicateKeys(t *testing.T) {
 	cfgs := []Config{
-		{Category: "ci", Name: "w", ConfigFile: "a.js", Stages: []Stage{{Name: "s", Script: "./x"}}},
-		{Category: "ci", Name: "w", ConfigFile: "b.js", Stages: []Stage{{Name: "s", Script: "./y"}}},
+		{Namespace: "ci", Name: "w", ConfigFile: "a.js", Stages: []Stage{{Name: "s", Script: "./x"}}},
+		{Namespace: "ci", Name: "w", ConfigFile: "b.js", Stages: []Stage{{Name: "s", Script: "./y"}}},
 	}
 	err := ValidateAll(cfgs)
 	if err == nil || !strings.Contains(err.Error(), "declared twice") {

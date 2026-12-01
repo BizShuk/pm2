@@ -13,7 +13,7 @@ import (
 
 // RunCmd triggers one workflow run.
 var RunCmd = &cobra.Command{
-	Use:   "run <category:name|name>",
+	Use:   "run <namespace:name|name>",
 	Short: "Trigger one workflow run",
 	Args:  cobra.ExactArgs(1),
 	RunE:  runWorkflow,
@@ -26,17 +26,26 @@ func init() {
 }
 
 func runWorkflow(cmd *cobra.Command, args []string) error {
+	return startRun(cmd, model.CmdWorkflowRun, args[0])
+}
+
+// startRun sends one of the run-starting commands (run, restart, retry)
+// and reports the run the same way for all three.
+func startRun(cmd *cobra.Command, command model.CommandType, ref string) error {
 	wait, err := cmd.Flags().GetBool("wait")
 	if err != nil {
 		return fmt.Errorf("read --wait: %w", err)
 	}
+	stage := stageFlag(cmd)
 
-	// This is the one workflow command that changes something, so it is
-	// the one that may auto-start the daemon.
+	// Starting a run changes something, so these are the workflow
+	// commands that may auto-start the daemon.
 	client := cliruntime.NewCLIClient(cliruntime.SocketPath())
 	resp, err := client.Send(model.Request{
-		Command:  model.CmdWorkflowRun,
-		Workflow: &model.WorkflowReq{Ref: args[0], Wait: wait},
+		Command: command,
+		// Inside a stage this carries the run's ancestry, so a script
+		// that re-triggers a workflow it descends from is refused.
+		Workflow: &model.WorkflowReq{Ref: ref, Wait: wait, Stage: stage, Chain: wf.ChainFromEnv()},
 	})
 	if err != nil {
 		return err

@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
 	"github.com/bizshuk/pm2/workflow"
@@ -15,119 +17,199 @@ func workflowModel(t *testing.T) Model {
 	t.Helper()
 	m := New("sock", true)
 	m.allProcs = []process.ProcessInfo{
-		{AppConfig: process.AppConfig{Name: "a", Namespace: "prod"}, ID: 1},
-		{AppConfig: process.AppConfig{Name: "b", Namespace: "dev"}, ID: 2},
+		{AppConfig: process.AppConfig{Name: "a", Namespace: "ci"}, ID: 1, LogFile: "/logs/a.log"},
+		{AppConfig: process.AppConfig{Name: "b", Namespace: "dev"}, ID: 2, LogFile: "/logs/b.log"},
 	}
-	m.workflows = []workflow.Status{
-		{Config: workflow.Config{Category: "ci", Name: "build"}},
-		{Config: workflow.Config{Category: "ci", Name: "deploy"}},
+	m.allWorkflows = []workflow.Status{
+		{Config: workflow.Config{Namespace: "ci", Name: "build",
+			Stages: []workflow.Stage{{Name: "compile"}, {Name: "test"}}},
+			RunID: "r1", LogFile: "/wf/build.r1.log",
+			StageLogs: map[string]string{"compile": "/wf/build.r1.compile.log"}},
+		{Config: workflow.Config{Namespace: "ci", Name: "deploy"}},
 	}
 	m.recomputeNamespaces()
 	m.applyNamespaceFilter()
 	return m
 }
 
-func toWorkflowTab(t *testing.T, m Model) Model {
+// toNamespace moves the chip cursor onto ns.
+func toNamespace(t *testing.T, m Model, ns string) Model {
 	t.Helper()
-	m.nsCursor = len(m.namespaces) - 1
-	m.applyNamespaceFilter()
-	if !m.inWorkflowScope() {
-		t.Fatalf("setup: expected workflow scope at cursor %d of %v", m.nsCursor, m.namespaces)
+	for i, n := range m.namespaces {
+		if n == ns {
+			m.nsCursor = i
+			m.applyNamespaceFilter()
+			return m
+		}
 	}
+	t.Fatalf("setup: no namespace %q in %v", ns, m.namespaces)
 	return m
 }
 
-// TestWorkflowScopeClearsProcessRows pins why the task keys are safe on
-// this tab: there is no selected process to address at all, so a stray
-// restart cannot land on whichever row happened to be selected before
-// the user switched tabs.
-func TestWorkflowScopeClearsProcessRows(t *testing.T) {
-	m := toWorkflowTab(t, workflowModel(t))
-	if len(m.procs) != 0 {
-		t.Errorf("workflow scope still lists %d process rows", len(m.procs))
+func press(t *testing.T, m Model, msg tea.KeyMsg) Model {
+	t.Helper()
+	next, _ := m.Update(msg)
+	return next.(Model)
+}
+
+var (
+	keyDown  = tea.KeyMsg{Type: tea.KeyDown}
+	keyUp    = tea.KeyMsg{Type: tea.KeyUp}
+	keyEnter = tea.KeyMsg{Type: tea.KeyEnter}
+	keyEsc   = tea.KeyMsg{Type: tea.KeyEsc}
+)
+
+// TestWorkflowsShareTheirNamespaceWithTasks pins the merge itself: a
+// workflow's namespace is a chip like any task's, and its rows follow
+// the processes of that namespace — there is no separate workflow tab.
+func TestWorkflowsShareTheirNamespaceWithTasks(t *testing.T) {
+	m := workflowModel(t)
+	want := []string{"All", "ci", "dev"}
+	if strings.Join(m.namespaces, ",") != strings.Join(want, ",") {
+		t.Fatalf("namespaces = %v, want %v", m.namespaces, want)
+	}
+	m = toNamespace(t, m, "ci")
+	if len(m.procs) != 1 || len(m.flows) != 2 || m.rowCount() != 3 {
+		t.Fatalf("ci: procs=%d flows=%d, want 1 and 2", len(m.procs), len(m.flows))
+	}
+	m = toNamespace(t, m, "dev")
+	if len(m.flows) != 0 {
+		t.Errorf("dev lists %d workflows of another namespace", len(m.flows))
 	}
 }
 
-// TestWorkflowTabIgnoresTaskActions confirms r / p / d issue no RPC on
-// the workflow tab. A workflow stage never enters the process registry,
-// so those verbs have nothing to address.
-func TestWorkflowTabIgnoresTaskActions(t *testing.T) {
-	for _, key := range []string{"r", "p", "d"} {
-		m := toWorkflowTab(t, workflowModel(t))
-		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
-		if cmd != nil {
-			t.Errorf("key %q dispatched a command on the workflow tab", key)
+// TestOneCursorWalksProcessesThenWorkflows: down from the last process
+// lands on the first workflow, and the log tail follows — the run log
+// of a workflow, a process's own log otherwise.
+func TestOneCursorWalksProcessesThenWorkflows(t *testing.T) {
+	m := toNamespace(t, workflowModel(t), "ci")
+	if p, ok := m.selectedProc(); !ok || p.Name != "a" {
+		t.Fatalf("start: want process a selected")
+	}
+	m = press(t, m, keyDown)
+	wf, ok := m.selectedFlow()
+	if !ok || wf.Name != "build" {
+		t.Fatalf("down: want workflow build, got %+v ok=%v", wf, ok)
+	}
+	if m.logPath != "/wf/build.r1.log" {
+		t.Errorf("log tail = %q, want the run log", m.logPath)
+	}
+	m = press(t, m, keyUp)
+	if m.logPath != "/logs/a.log" {
+		t.Errorf("log tail = %q, want the process log", m.logPath)
+	}
+}
+
+// TestStageLayerShowsTheStageLog: Enter on a workflow walks its stages,
+// and the tail becomes the selected stage's log in the same run; Esc
+// returns to the run log. A stage with no log in that run has no tail.
+func TestStageLayerShowsTheStageLog(t *testing.T) {
+	m := toNamespace(t, workflowModel(t), "ci")
+	m = press(t, m, keyDown)
+	m = press(t, m, keyEnter)
+	if !m.stageFocus || m.logPath != "/wf/build.r1.compile.log" {
+		t.Fatalf("enter: stageFocus=%v log=%q, want the compile stage log", m.stageFocus, m.logPath)
+	}
+	m = press(t, m, keyDown)
+	if m.stageSelected != 1 || m.logPath != "" {
+		t.Errorf("stage test: selected=%d log=%q, want no log in this run", m.stageSelected, m.logPath)
+	}
+	for range 5 {
+		m = press(t, m, keyDown)
+	}
+	if m.stageSelected != 1 {
+		t.Errorf("stage cursor = %d, want clamped to 1", m.stageSelected)
+	}
+	m = press(t, m, keyEsc)
+	if m.stageFocus || m.logPath != "/wf/build.r1.log" {
+		t.Errorf("esc: stageFocus=%v log=%q, want back on the run log", m.stageFocus, m.logPath)
+	}
+}
+
+// TestWorkflowTabKeysAddressTheWorkflow pins the workflow tab's verbs:
+// every one targets the selected workflow by key through a workflow
+// RPC — never a task command, which would address a process.
+func TestWorkflowTabKeysAddressTheWorkflow(t *testing.T) {
+	wf := workflow.Status{Config: workflow.Config{Namespace: "ci", Name: "nightly"}}
+	paused := wf
+	paused.Paused = true
+	tests := []struct {
+		key  string
+		wf   workflow.Status
+		want model.CommandType
+	}{
+		{"r", wf, model.CmdWorkflowRestart},
+		{"t", wf, model.CmdWorkflowRetry},
+		{"p", wf, model.CmdWorkflowPause},
+		{"p", paused, model.CmdWorkflowResume},
+		{"d", wf, model.CmdWorkflowDelete},
+	}
+	for _, tt := range tests {
+		req, ok := workflowAction(tt.key, tt.wf, "")
+		if !ok || req.Command != tt.want || req.Workflow == nil || req.Workflow.Ref != "ci:nightly" {
+			t.Errorf("key %q (paused=%v): got %+v ok=%v, want %s on ci:nightly", tt.key, tt.wf.Paused, req, ok, tt.want)
 		}
 	}
-}
-
-// TestWorkflowNavigationUsesItsOwnCursor checks the two selections stay
-// independent: coming back to a namespace must not silently re-target
-// the task the user had highlighted.
-func TestWorkflowNavigationUsesItsOwnCursor(t *testing.T) {
-	m := workflowModel(t)
-	m.selected = 1
-	m = toWorkflowTab(t, m)
-
-	res, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
-	m = res.(Model)
-	if m.wfSelected != 1 {
-		t.Errorf("wfSelected = %d, want 1", m.wfSelected)
-	}
-
-	res, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
-	m = res.(Model)
-	if m.wfSelected != 1 {
-		t.Errorf("wfSelected = %d, want it clamped at the last row", m.wfSelected)
-	}
-
-	res, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
-	m = res.(Model)
-	if m.wfSelected != 0 {
-		t.Errorf("wfSelected = %d, want 0", m.wfSelected)
-	}
-
-	m.nsCursor = 0
-	m.applyNamespaceFilter()
-	if m.selected != 1 {
-		t.Errorf("task selection = %d, want the 1 it was left at", m.selected)
+	if _, ok := workflowAction("s", wf, ""); ok {
+		t.Error("an unbound key must send nothing")
 	}
 }
 
-// TestWorkflowTabSurvivesRefresh keeps the user where they were: the
-// chip strip is rebuilt on every refresh, and matching the previous
-// chip by name would drop them back to "All" the moment a namespace
-// appeared or vanished.
-func TestWorkflowTabSurvivesRefresh(t *testing.T) {
-	m := toWorkflowTab(t, workflowModel(t))
+// TestStageLayerKeysAddressTheStage: inside the stage layer, r and p
+// name the stage, p toggles on the stage's own paused flag, retry stays
+// run-wide, and delete does nothing — a stage lives in the file.
+func TestStageLayerKeysAddressTheStage(t *testing.T) {
+	wf := workflow.Status{Config: workflow.Config{Namespace: "ci", Name: "nightly", Paused: true,
+		Stages: []workflow.Stage{{Name: "build"}, {Name: "ship", Paused: true}}}}
 
-	updated, _ := m.applyRefresh(refreshMsg{
-		procs: []process.ProcessInfo{
-			{AppConfig: process.AppConfig{Name: "c", Namespace: "staging"}, ID: 3},
-		},
-		workflows: m.workflows,
-	})
+	req, ok := workflowAction("r", wf, "build")
+	if !ok || req.Command != model.CmdWorkflowRestart || req.Workflow.Stage != "build" {
+		t.Errorf("r: got %+v", req)
+	}
+	if req, _ := workflowAction("p", wf, "build"); req.Command != model.CmdWorkflowPause || req.Workflow.Stage != "build" {
+		t.Errorf("p on an active stage of a paused workflow must pause the stage, got %+v", req)
+	}
+	if req, _ := workflowAction("p", wf, "ship"); req.Command != model.CmdWorkflowResume {
+		t.Errorf("p on a paused stage must resume it, got %s", req.Command)
+	}
+	if req, _ := workflowAction("t", wf, "build"); req.Command != model.CmdWorkflowRetry || req.Workflow.Stage != "" {
+		t.Errorf("t must stay run-wide, got %+v", req)
+	}
+	if _, ok := workflowAction("d", wf, "build"); ok {
+		t.Error("d must do nothing in the stage layer")
+	}
+}
+
+// TestCursorFollowsTheWorkflowAcrossRefresh: a refresh that adds a
+// process above it must not move the cursor off the workflow, nor out
+// of its stage layer.
+func TestCursorFollowsTheWorkflowAcrossRefresh(t *testing.T) {
+	m := toNamespace(t, workflowModel(t), "ci")
+	m = press(t, m, keyDown)
+	m = press(t, m, keyEnter)
+
+	procs := append([]process.ProcessInfo{
+		{AppConfig: process.AppConfig{Name: "0-first", Namespace: "ci"}, ID: 9},
+	}, m.allProcs...)
+	updated, _ := m.applyRefresh(refreshMsg{procs: procs, workflows: m.allWorkflows})
 	m = updated.(Model)
 
-	if !m.inWorkflowScope() {
-		t.Fatalf("refresh moved the cursor off the workflow tab: %d of %v", m.nsCursor, m.namespaces)
-	}
-	if m.namespaces[len(m.namespaces)-1] != workflowTab {
-		t.Errorf("workflow tab is not last: %v", m.namespaces)
+	if wf, ok := m.selectedFlow(); !ok || wf.Name != "build" || !m.stageFocus {
+		t.Errorf("cursor left the workflow: selected=%d stageFocus=%v", m.selected, m.stageFocus)
 	}
 }
 
 // TestWorkflowSelectionClampsOnShrink covers a workflow being deleted
 // while its row is selected.
 func TestWorkflowSelectionClampsOnShrink(t *testing.T) {
-	m := toWorkflowTab(t, workflowModel(t))
-	m.wfSelected = 1
+	m := toNamespace(t, workflowModel(t), "ci")
+	m.selected = 2 // deploy
 
 	updated, _ := m.applyRefresh(refreshMsg{
 		procs: m.allProcs,
 		workflows: []workflow.Status{
 			{
-				Config:     workflow.Config{Category: "ci", Name: "build"},
+				Config:     workflow.Config{Namespace: "ci", Name: "build"},
 				LastStatus: runhistory.StatusSuccess,
 				LastRunAt:  time.Now(),
 			},
@@ -135,34 +217,22 @@ func TestWorkflowSelectionClampsOnShrink(t *testing.T) {
 	})
 	m = updated.(Model)
 
-	if m.wfSelected != 0 {
-		t.Errorf("wfSelected = %d, want 0 after the list shrank", m.wfSelected)
+	if m.selected != 1 || m.stageFocus {
+		t.Errorf("selected = %d, want clamped to the last row 1", m.selected)
 	}
 }
 
-// TestWorkflowTabRendersWithoutAProcessList is the regression the
-// two-pane layout invites: every renderer used to assume Procs was the
-// subject, and an empty one meant "nothing to draw".
-func TestWorkflowTabRendersWithoutAProcessList(t *testing.T) {
-	m := toWorkflowTab(t, workflowModel(t))
-	m.width, m.height = 120, 30
+// TestWorkflowRowRendersInTheNamespace renders the whole monitor with a
+// workflow selected: its row in the task list, its stages on the right.
+func TestWorkflowRowRendersInTheNamespace(t *testing.T) {
+	m := toNamespace(t, workflowModel(t), "ci")
+	m = press(t, m, keyDown)
+	m.width, m.height = 120, 40
 
 	out := m.View()
-	for _, want := range []string{"WORKFLOWS", "ci:build", "never run"} {
-		if !contains(out, want) {
-			t.Errorf("rendered workflow tab missing %q:\n%s", want, out)
+	for _, want := range []string{"TASKS", "build", "deploy", "never run", "WORKFLOW — BUILD", "STAGES", "compile"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rendered monitor missing %q:\n%s", want, out)
 		}
 	}
-}
-
-func contains(haystack, needle string) bool {
-	return len(needle) > 0 && len(haystack) >= len(needle) &&
-		(func() bool {
-			for i := 0; i+len(needle) <= len(haystack); i++ {
-				if haystack[i:i+len(needle)] == needle {
-					return true
-				}
-			}
-			return false
-		})()
 }

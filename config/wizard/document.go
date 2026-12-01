@@ -38,7 +38,7 @@ func (e Ecosystem) TaskKeys() []string {
 	return keys
 }
 
-// WorkflowKeys returns the "<category>:<name>" identity of every
+// WorkflowKeys returns the "<namespace>:<name>" identity of every
 // workflow in the document, in declaration order.
 func (e Ecosystem) WorkflowKeys() []string {
 	keys := make([]string, 0, len(e.Workflows))
@@ -46,11 +46,11 @@ func (e Ecosystem) WorkflowKeys() []string {
 		if wf.Name == "" {
 			continue
 		}
-		category := wf.Category
-		if category == "" {
-			category = workflow.DefaultCategory
+		namespace := wf.Namespace
+		if namespace == "" {
+			namespace = workflow.DefaultNamespace
 		}
-		keys = append(keys, category+":"+wf.Name)
+		keys = append(keys, namespace+":"+wf.Name)
 	}
 	return keys
 }

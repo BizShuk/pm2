@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-func wf(category, name string, calls ...string) Config {
+func wf(namespace, name string, calls ...string) Config {
 	stages := []Stage{{Name: "work", Script: "./work.sh"}}
 	for i, target := range calls {
 		stages = append(stages, Stage{Name: "call-" + target + string(rune('a'+i)), Workflow: target})
 	}
-	return Config{Category: category, Name: name, Stages: stages}
+	return Config{Namespace: namespace, Name: name, Stages: stages}
 }
 
 func defsOf(cfgs ...Config) map[string]Config {
@@ -121,8 +121,8 @@ func TestResolve(t *testing.T) {
 	}{
 		{"ci:deploy", "ci:deploy", true},
 		{"ci:missing", "", false},
-		{"deploy", "default:deploy", true}, // default category wins
-		{"unique", "ci:unique", true},      // unique name across categories
+		{"deploy", "default:deploy", true}, // default namespace wins
+		{"unique", "ci:unique", true},      // unique name across namespaces
 		{"nosuch", "", false},
 	}
 	for _, tt := range tests {

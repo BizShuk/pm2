@@ -14,59 +14,70 @@ import (
 
 // ─── left-column (two-pane) list ─────────────────────────────────────────────
 
-// RenderLeftPane renders the left pane of the two-pane detail view:
-// process name + status dot + short uptime. Pure function — see
-// ViewContext.
+// RenderLeftPane renders the left pane of the two-pane detail view: one
+// row per process (status dot, name, short uptime), then one per
+// workflow (◆, name, state). Pure function — see ViewContext.
+//
+// The list scrolls to keep the selected row visible: a namespace's
+// processes and workflows together can outgrow the pane.
 func RenderLeftPane(ctx ViewContext, w, h int) string {
-	hdr := secHeader("processes", w)
+	hdr := secHeader("tasks", w)
 	blank := strings.Repeat(" ", w)
 
-	maxUpLen := 1
+	maxRightLen := 1
 	for _, p := range ctx.Procs {
-		upLen := len(shortUptime(p))
-		if upLen > maxUpLen {
-			maxUpLen = upLen
-		}
+		maxRightLen = max(maxRightLen, len(shortUptime(p)))
 	}
-	nameW := w - 5 - maxUpLen
+	for _, wf := range ctx.Workflows {
+		maxRightLen = max(maxRightLen, len(workflowState(wf)))
+	}
+	nameW := w - 5 - maxRightLen
 	if nameW < 5 {
 		nameW = 5
 	}
 
 	var rows []string
 	for i, p := range ctx.Procs {
-		dot := dotFor(p.Status)
-		name := CropRight(p.Name, nameW)
-		up := shortUptime(p)
-
-		var line string
-		if i == ctx.Selected {
-			nameSt := lipgloss.NewStyle().Bold(true).Foreground(theme.SelName)
-			upSt := lipgloss.NewStyle().Foreground(theme.SelText)
-			line = fmt.Sprintf("%s %s %s",
-				dot,
-				nameSt.Width(nameW).Render(name),
-				upSt.Render(up),
-			)
-		} else {
-			line = fmt.Sprintf("%s %-*s %s",
-				dot, nameW, name,
-				lipgloss.NewStyle().Foreground(theme.Muted).Render(up),
-			)
-		}
-		st := lipgloss.NewStyle().Width(w).Padding(0, 1)
-		if i == ctx.Selected {
-			st = st.Background(theme.SelBg)
-		}
-		rows = append(rows, st.Render(line))
+		rows = append(rows, renderProcessRow(p, nameW, w, i == ctx.Selected))
+	}
+	for i, wf := range ctx.Workflows {
+		rows = append(rows, renderWorkflowRow(wf, nameW, w, len(ctx.Procs)+i == ctx.Selected))
 	}
 	if len(rows) == 0 {
-		rows = append(rows, lipgloss.NewStyle().Width(w).Padding(0, 1).Foreground(theme.Muted).Render("no processes"))
+		rows = append(rows, lipgloss.NewStyle().Width(w).Padding(0, 1).Foreground(theme.Muted).Render("no tasks"))
 	}
-	for len(rows) < h-1 {
+
+	visible := max(h-1, 0)
+	start := 0
+	if ctx.Selected >= visible {
+		start = ctx.Selected - visible + 1
+	}
+	rows = rows[min(start, len(rows)):]
+	for len(rows) < visible {
 		rows = append(rows, blank)
 	}
-	return hdr + "\n" + strings.Join(rows[:min(h-1, len(rows))], "\n")
+	return hdr + "\n" + strings.Join(rows[:visible], "\n")
+}
+
+func renderProcessRow(p process.ProcessInfo, nameW, w int, selected bool) string {
+	dot := dotFor(p.Status)
+	name := CropRight(p.Name, nameW)
+	up := shortUptime(p)
+
+	var line string
+	if selected {
+		nameSt := lipgloss.NewStyle().Bold(true).Foreground(theme.SelName)
+		upSt := lipgloss.NewStyle().Foreground(theme.SelText)
+		line = fmt.Sprintf("%s %s %s", dot, nameSt.Width(nameW).Render(name), upSt.Render(up))
+	} else {
+		line = fmt.Sprintf("%s %-*s %s", dot, nameW, name,
+			lipgloss.NewStyle().Foreground(theme.Muted).Render(up))
+	}
+	st := lipgloss.NewStyle().Width(w).Padding(0, 1)
+	if selected {
+		st = st.Background(theme.SelBg)
+	}
+	return st.Render(line)
 }
 
 // ─── wide-table list ─────────────────────────────────────────────────────────

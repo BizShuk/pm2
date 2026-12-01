@@ -57,7 +57,7 @@ tbody tr.clickable:hover { background:color-mix(in srgb, var(--accent) 8%, trans
 td.wide { white-space:normal; word-break:break-all; }
 .s-online,.s-success { color:var(--online); }
 .s-errored,.s-failed { color:var(--errored); }
-.s-stopped,.s-paused { color:var(--stopped); }
+.s-stopped,.s-paused,.s-pending { color:var(--stopped); }
 .s-skipped,.s-launching,.s-running,.s-cancelled { color:var(--warn); }
 .empty { padding:22px 14px; color:var(--muted); }
 .sub { background:color-mix(in srgb, var(--muted) 8%, transparent); }
@@ -337,13 +337,13 @@ function renderWorkflows() {
   }
   var body = state.workflows.map(function (w) {
     var st = w.running ? "running" : (w.last_status || "never run");
-    return "<tr><td>" + esc(w.category) + "</td><td>" + esc(w.name) + "</td>" +
+    return "<tr><td>" + esc(w.namespace) + "</td><td>" + esc(w.name) + "</td>" +
       "<td class='wide'>" + esc(w.stages.join(" → ")) + "</td>" +
       "<td>" + esc(w.cron || "—") + "</td>" +
       "<td class='" + cls(st) + "'>" + esc(st) + "</td>" +
       "<td>" + (w.running ? esc(w.run_id) : ts(w.last_run_at)) + "</td></tr>";
   }).join("");
-  el.innerHTML = rows(["Category", "Name", "Stages", "Cron", "State", "Last run"], body);
+  el.innerHTML = rows(["Namespace", "Name", "Stages", "Cron", "State", "Last run"], body);
 }
 
 /* ── History (workflow runs and task runs, one timeline) ─────────── */

@@ -9,10 +9,14 @@ import (
 	"github.com/bizshuk/pm2/tui/theme"
 )
 
-// RenderLogs renders the tail of the selected process's log inside the
+// noLogEntries is what an empty task log says.
+const noLogEntries = "(no log entries)"
+
+// RenderLogs renders the tail of the selected row's log inside the
 // right panel. The logs slice is whatever the controller has stored —
-// nil means "still loading", an empty slice means "no entries yet".
-func RenderLogs(name string, logs []string, w, h int) string {
+// nil means "still loading", an empty slice means there is nothing to
+// show, which empty explains.
+func RenderLogs(name string, logs []string, empty string, w, h int) string {
 	hdr := secHeader(fmt.Sprintf("logs — %s", name), w)
 	blank := strings.Repeat(" ", w)
 
@@ -24,7 +28,7 @@ func RenderLogs(name string, logs []string, w, h int) string {
 			rows = append(rows, lipgloss.NewStyle().Width(w).Padding(0, 1).Foreground(theme.Muted).Render(Crop(l, w-3)))
 		}
 		if len(rows) == 0 {
-			rows = append(rows, lipgloss.NewStyle().Width(w).Padding(0, 1).Foreground(theme.Muted).Render("(no log entries)"))
+			rows = append(rows, lipgloss.NewStyle().Width(w).Padding(0, 1).Foreground(theme.Muted).Render(empty))
 		}
 	}
 	for len(rows) < h {

@@ -3,6 +3,7 @@ package daemon
 import (
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strings"
 
 	"github.com/bizshuk/pm2/process"
@@ -17,8 +18,15 @@ import (
 // RegisterWorkflows upserts workflow definitions.
 //
 // Satisfies network.Manager (CmdWorkflowRegister).
-func (pm *ProcessManager) RegisterWorkflows(cfgs []workflow.Config) ([]string, []string, error) {
-	return pm.workflows.Register(cfgs)
+func (pm *ProcessManager) RegisterWorkflows(cfgs []workflow.Config, applyPaused bool) ([]string, []string, error) {
+	// Version is probed exactly as StartApp probes a task's, from CWD
+	// in place of the script's directory.
+	for i := range cfgs {
+		if cfgs[i].Version == "" && cfgs[i].CWD != "" {
+			cfgs[i].Version = getAppVersion(filepath.Join(cfgs[i].CWD, "package.json"))
+		}
+	}
+	return pm.workflows.Register(cfgs, applyPaused)
 }
 
 // ListWorkflows returns every declared workflow with its latest outcome.
@@ -31,8 +39,8 @@ func (pm *ProcessManager) ListWorkflows() []workflow.Status {
 // RunWorkflow triggers one execution.
 //
 // Satisfies network.Manager (CmdWorkflowRun).
-func (pm *ProcessManager) RunWorkflow(ref, trigger string, wait bool) (workflow.Run, error) {
-	return pm.workflows.Run(ref, trigger, wait)
+func (pm *ProcessManager) RunWorkflow(ref, trigger string, wait bool, chain []string) (workflow.Run, error) {
+	return pm.workflows.Run(ref, trigger, wait, chain...)
 }
 
 // DeleteWorkflow unregisters a workflow and disarms its schedule.
@@ -47,6 +55,51 @@ func (pm *ProcessManager) DeleteWorkflow(ref string) error {
 // Satisfies network.Manager (CmdWorkflowStop).
 func (pm *ProcessManager) StopWorkflowRun(runID string) error {
 	return pm.workflows.StopRun(runID)
+}
+
+// RestartWorkflow stops the run in flight and runs the whole workflow.
+//
+// Satisfies network.Manager (CmdWorkflowRestart).
+func (pm *ProcessManager) RestartWorkflow(ref string, wait bool, chain []string) (workflow.Run, error) {
+	return pm.workflows.Restart(ref, wait, chain...)
+}
+
+// RetryWorkflow re-runs what the previous run did not finish.
+//
+// Satisfies network.Manager (CmdWorkflowRetry).
+func (pm *ProcessManager) RetryWorkflow(ref string, wait bool, chain []string) (workflow.Run, error) {
+	return pm.workflows.Retry(ref, wait, chain...)
+}
+
+// PauseWorkflow disarms the schedule and stops the run in flight.
+//
+// Satisfies network.Manager (CmdWorkflowPause).
+func (pm *ProcessManager) PauseWorkflow(ref string) error { return pm.workflows.Pause(ref) }
+
+// ResumeWorkflow re-arms the schedule.
+//
+// Satisfies network.Manager (CmdWorkflowResume).
+func (pm *ProcessManager) ResumeWorkflow(ref string) error { return pm.workflows.Resume(ref) }
+
+// RestartStage re-runs one stage and its downstream.
+//
+// Satisfies network.Manager (CmdWorkflowRestart with a stage).
+func (pm *ProcessManager) RestartStage(ref, stage string, wait bool, chain []string) (workflow.Run, error) {
+	return pm.workflows.RestartStage(ref, stage, wait, chain...)
+}
+
+// PauseStage keeps one stage from starting.
+//
+// Satisfies network.Manager (CmdWorkflowPause with a stage).
+func (pm *ProcessManager) PauseStage(ref, stage string) error {
+	return pm.workflows.PauseStage(ref, stage)
+}
+
+// ResumeStage lets a paused stage start again.
+//
+// Satisfies network.Manager (CmdWorkflowResume with a stage).
+func (pm *ProcessManager) ResumeStage(ref, stage string) error {
+	return pm.workflows.ResumeStage(ref, stage)
 }
 
 // LiveWorkflowRuns exposes the runs currently executing. The journal

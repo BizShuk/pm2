@@ -48,10 +48,10 @@ func renderWorkflowList(out io.Writer, list []wf.Status) {
 	}
 
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "CATEGORY\tNAME\tSTAGES\tCRON\tSTATE\tLAST RUN")
+	fmt.Fprintln(w, "NAMESPACE\tNAME\tSTAGES\tCRON\t↺\tSTATE\tLAST RUN")
 	for _, st := range list {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\t%s\n",
-			st.Category, st.Name, len(st.Stages), dash(st.Cron), stateOf(st), lastRunOf(st))
+		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%d/%d\t%s\t%s\n",
+			st.Namespace, st.Name, len(st.Stages), dash(st.Cron), st.Restarts, st.MaxRestarts, stateOf(st), lastRunOf(st))
 	}
 	_ = w.Flush()
 }
@@ -59,6 +59,9 @@ func renderWorkflowList(out io.Writer, list []wf.Status) {
 func stateOf(st wf.Status) string {
 	if st.Running {
 		return "running"
+	}
+	if st.Paused {
+		return "paused"
 	}
 	if st.LastStatus == "" {
 		return "never run"

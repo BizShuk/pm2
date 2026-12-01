@@ -7,59 +7,40 @@ import (
 
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
+	"github.com/bizshuk/pm2/workflow"
 )
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
 		return m, tea.Quit
-	}
-	if msg.String() == "s" {
+	case "s":
 		m.cycleSort()
 		m.sortProcs()
 		return m, nil
-	}
 	// Namespace switching is intentionally available even when the
 	// current filter has zero rows — otherwise a user could get stuck
 	// on an empty namespace with no way back.
-	switch msg.String() {
 	case "left":
 		m.cycleNamespace(-1)
-		return m, nil
+		return m, m.followCursor()
 	case "right":
 		m.cycleNamespace(+1)
-		return m, nil
+		return m, m.followCursor()
 	}
-	// The workflow tab observes only. A workflow's stages bypass the
-	// process registry, so restart/pause/delete have nothing to address
-	// there; triggering one is `pm2 workflow run`, which is a write the
-	// monitor deliberately does not own.
-	if m.inWorkflowScope() {
+	if _, ok := m.selectedFlow(); ok {
 		return m.handleWorkflowKey(msg)
 	}
-	if len(m.procs) == 0 {
+	p, ok := m.selectedProc()
+	if !ok {
 		return m, nil
 	}
-	targetID := fmt.Sprintf("%d", m.procs[m.selected].ID)
+	targetID := fmt.Sprintf("%d", p.ID)
 	switch msg.String() {
 	case "up", "k":
-		if m.selected > 0 {
-			m.selected--
-			if m.Detail {
-				m.logs = nil
-				return m, readLogs(m.procs[m.selected].LogFile)
-			}
-			return m, nil
-		}
+		return m, m.moveCursor(-1)
 	case "down", "j":
-		if m.selected < len(m.procs)-1 {
-			m.selected++
-			if m.Detail {
-				m.logs = nil
-				return m, readLogs(m.procs[m.selected].LogFile)
-			}
-			return m, nil
-		}
+		return m, m.moveCursor(+1)
 	case "r":
 		return m, doAction(m.socket, model.Request{Command: model.CmdRestart, Name: targetID})
 	case "p":
@@ -69,7 +50,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// returns to idle, a regular process comes back online). The
 		// selected status was set by the last refresh, and doAction
 		// refreshes immediately, so successive presses flip cleanly.
-		cmd := pauseOrResume(m.procs[m.selected].Status)
+		cmd := pauseOrResume(p.Status)
 		return m, doAction(m.socket, model.Request{Command: cmd, Name: targetID})
 	case "d":
 		return m, doAction(m.socket, model.Request{Command: model.CmdDelete, Name: targetID})
@@ -77,7 +58,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Toggle log-focus: in two-pane mode, hide the detail block and
 		// show the log tail filling the full right pane. Pressing Enter
 		// again restores the detail+logs view. No-op in wide-table mode
-		// (where there's no detail block to hide) and on an empty list.
+		// (where there's no detail block to hide).
 		if m.Detail {
 			m.logFocus = !m.logFocus
 		}
@@ -94,6 +75,26 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// moveCursor moves the row cursor over processes and workflows alike.
+// A new row starts outside the stage layer.
+func (m *Model) moveCursor(delta int) tea.Cmd {
+	next := m.selected + delta
+	if next < 0 || next >= m.rowCount() {
+		return nil
+	}
+	m.selected = next
+	m.stageFocus, m.stageSelected = false, 0
+	return m.followCursor()
+}
+
+// followCursor re-reads the log tail after the cursor changed subject.
+func (m *Model) followCursor() tea.Cmd {
+	if !m.Detail {
+		return nil
+	}
+	return m.reloadLogs()
+}
+
 // pauseOrResume picks the RPC command for the `p` key toggle: a paused
 // process resumes, anything else pauses.
 func pauseOrResume(s process.Status) model.CommandType {
@@ -103,19 +104,91 @@ func pauseOrResume(s process.Status) model.CommandType {
 	return model.CmdPause
 }
 
-// handleWorkflowKey owns navigation inside the workflow tab. It moves a
-// cursor of its own — the process selection stays where the user left
-// it, so switching tabs back does not silently re-target a task action.
+// handleWorkflowKey owns a workflow row. The process selection model
+// is shared — a workflow is one more row — but the keys address the
+// workflow by key through the workflow RPCs, never a process.
+//
+// A workflow row has two layers, because a workflow is a set of task
+// runs: the workflow itself and, after Enter, its stages. The keys are
+// the task keys on both, and the log tail follows the layer — the run's
+// log on the workflow, the stage's own log on a stage:
+//
+//	         workflow layer                  stage layer
+//	r        stop the run, run all stages    run the stage + its downstream
+//	t        retry the last run's failures   (same — retry is run-wide)
+//	p        pause/resume the workflow       pause/resume the stage
+//	d        delete the workflow             — (stages live in the file)
 func (m Model) handleWorkflowKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
+	key := msg.String()
+	switch key {
 	case "up", "k":
-		if m.wfSelected > 0 {
-			m.wfSelected--
+		if !m.stageFocus {
+			return m, m.moveCursor(-1)
 		}
+		m.stageSelected = max(0, m.stageSelected-1)
+		return m, m.followCursor()
 	case "down", "j":
-		if m.wfSelected < len(m.workflows)-1 {
-			m.wfSelected++
+		if !m.stageFocus {
+			return m, m.moveCursor(+1)
 		}
+		m.stageSelected++
+		m.clampStage()
+		return m, m.followCursor()
+	case "enter":
+		m.stageFocus = !m.stageFocus
+		m.clampStage()
+		return m, m.followCursor()
+	case "esc":
+		if !m.stageFocus {
+			return m, nil
+		}
+		m.stageFocus = false
+		return m, m.followCursor()
 	}
-	return m, nil
+	wf, _ := m.selectedFlow()
+	stage := ""
+	if m.stageFocus {
+		stage = wf.Stages[m.stageSelected].Name
+	}
+	req, ok := workflowAction(key, wf, stage)
+	if !ok {
+		return m, nil
+	}
+	return m, doAction(m.socket, req)
+}
+
+// workflowAction maps a workflow-tab key to the request it sends. An
+// empty stage is the workflow layer; otherwise the request names the
+// stage, and `p` toggles on that stage's paused state rather than the
+// workflow's.
+func workflowAction(key string, wf workflow.Status, stage string) (model.Request, bool) {
+	paused := wf.Paused
+	if stage != "" {
+		i, ok := wf.StageIndex(stage)
+		if !ok {
+			return model.Request{}, false
+		}
+		paused = wf.Stages[i].Paused
+	}
+	req := model.Request{Workflow: &model.WorkflowReq{Ref: wf.Key(), Stage: stage}}
+	switch key {
+	case "r":
+		req.Command = model.CmdWorkflowRestart
+	case "t":
+		req.Command = model.CmdWorkflowRetry
+		req.Workflow.Stage = ""
+	case "p":
+		req.Command = model.CmdWorkflowPause
+		if paused {
+			req.Command = model.CmdWorkflowResume
+		}
+	case "d":
+		if stage != "" {
+			return model.Request{}, false
+		}
+		req.Command = model.CmdWorkflowDelete
+	default:
+		return model.Request{}, false
+	}
+	return req, true
 }

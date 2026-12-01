@@ -13,24 +13,25 @@
 // and then point its registry entry at a short-lived child. A stage is
 // an execution, not a registration.
 //
-// # Single-flight is the cycle guard that actually holds
+// # Cycle guards
 //
-// Three layers stop a workflow from calling itself forever, and they are
-// not equally load-bearing:
+// Four layers stop a workflow from calling itself forever:
 //
 //   - workflow.CheckAcyclic rejects every declared cycle at registration.
 //   - The ancestry chain on a run rejects a nested call to a workflow
 //     already on the path, with a much better error message.
+//   - The chain also leaves the daemon: every stage process inherits it
+//     as workflow.ChainEnv, and `pm2 workflow run` / restart / retry
+//     send it back, so a stage script re-triggering a workflow it
+//     descends from is refused by workflow.CheckChain. It is the only
+//     guard for a fire-and-forget loop, whose runs never overlap.
 //   - Per-workflow single flight rejects a second run of a workflow that
 //     is already running.
 //
-// Only the third one covers a stage whose shell script re-triggers the
-// workflow — through `pm2 workflow run`, or through the webhook. That
-// arrives as a brand-new request with an empty ancestry chain, so the
-// static and ancestry checks cannot see it at all. Do not simplify
-// single flight away as "merely an overlap nicety"; on a public,
-// unauthenticated webhook it is also the only thing bounding how much
-// work a remote caller can start.
+// The webhook carries no chain, so for a loop through it single flight
+// is the guard that holds. Do not simplify single flight away as
+// "merely an overlap nicety"; on a public, unauthenticated webhook it is
+// also the only thing bounding how much work a remote caller can start.
 //
 // # Imports
 //

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -34,8 +35,8 @@ func doRefresh(socket string) tea.Cmd {
 			workflows = nil
 		}
 		sort.Slice(workflows, func(i, j int) bool {
-			if workflows[i].Category != workflows[j].Category {
-				return workflows[i].Category < workflows[j].Category
+			if workflows[i].Namespace != workflows[j].Namespace {
+				return workflows[i].Namespace < workflows[j].Namespace
 			}
 			return workflows[i].Name < workflows[j].Name
 		})
@@ -77,8 +78,19 @@ func doAction(socket string, req model.Request) tea.Cmd {
 		switch {
 		case err != nil:
 			notice = fmt.Sprintf("%s failed: %v", req.Command, err)
+		case resp != nil && !resp.OK && strings.HasPrefix(resp.Error, "unknown command"):
+			// The CLI was upgraded but the running daemon was not: it
+			// predates this command. Say how to fix it, not just that it
+			// failed.
+			notice = fmt.Sprintf("%s: the running daemon is older than this pm2 — restart it: pm2 daemon stop && pm2 daemon start", req.Command)
 		case resp != nil && !resp.OK:
 			notice = fmt.Sprintf("%s failed: %s", req.Command, resp.Error)
+		case req.Workflow != nil && req.Workflow.Stage != "":
+			notice = fmt.Sprintf("%s %s stage %s", req.Command, req.Workflow.Ref, req.Workflow.Stage)
+		case req.Workflow != nil:
+			// A workflow action has no row that visibly changes at once
+			// (a run starts in the background), so say what happened.
+			notice = fmt.Sprintf("%s %s", req.Command, req.Workflow.Ref)
 		}
 		refresh := doRefresh(socket)().(refreshMsg)
 		return actionMsg{refreshMsg: refresh, notice: notice}

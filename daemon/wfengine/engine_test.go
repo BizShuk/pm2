@@ -39,7 +39,7 @@ func newTestEngine(t *testing.T, tasks TaskLookup) (*Engine, string) {
 }
 
 func script(name string, stages ...workflow.Stage) workflow.Config {
-	cfg := workflow.Config{Category: "ci", Name: name, Stages: stages}
+	cfg := workflow.Config{Namespace: "ci", Name: name, Stages: stages}
 	cfg.Normalize("")
 	return cfg
 }
@@ -50,7 +50,7 @@ func stage(name, sh string) workflow.Stage {
 
 func mustRegister(t *testing.T, e *Engine, cfgs ...workflow.Config) {
 	t.Helper()
-	if _, _, err := e.Register(cfgs); err != nil {
+	if _, _, err := e.Register(cfgs, false); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 }
@@ -74,9 +74,10 @@ func TestLinearRunSucceeds(t *testing.T) {
 	}
 }
 
-// TestRunStopsAtFirstFailure also pins that the remaining stages are
-// *recorded* as skipped, not omitted: a reader must see the whole
-// declared sequence to know where it stopped.
+// TestRunStopsAtFirstFailure pins the implicit dependency: a stage with
+// no depends_on waits for the previous one, so a linear list still stops
+// at its first failure, and the stages it never started are recorded as
+// pending rather than omitted.
 func TestRunStopsAtFirstFailure(t *testing.T) {
 	e, _ := newTestEngine(t, nil)
 	marker := filepath.Join(t.TempDir(), "third-ran")
@@ -96,39 +97,140 @@ func TestRunStopsAtFirstFailure(t *testing.T) {
 	if run.Stages[1].ExitCode != 3 || run.Stages[1].Status != runhistory.StatusFailed {
 		t.Errorf("stage 2: want failed/3, got %s/%d", run.Stages[1].Status, run.Stages[1].ExitCode)
 	}
-	if run.Stages[2].Status != runhistory.StatusSkipped {
-		t.Errorf("stage 3 must be recorded as skipped, got %q", run.Stages[2].Status)
+	if run.Stages[2].Status != runhistory.StatusPending {
+		t.Errorf("stage 3 must be recorded as pending, got %q", run.Stages[2].Status)
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("stage 3 must not have run")
 	}
+	if !strings.Contains(run.Error, "not run: three") {
+		t.Errorf("run error must name the stage never started, got %q", run.Error)
+	}
 }
 
-func TestContinueOnErrorRunsEveryStageAndFailsRun(t *testing.T) {
-	e, _ := newTestEngine(t, nil)
-	marker := filepath.Join(t.TempDir(), "third-ran")
-	cfg := script("queue",
-		stage("one", "exit 2"),
-		stage("two", "true"),
-		stage("three", "touch "+marker+"; exit 5"))
-	cfg.ContinueOnError = true
-	mustRegister(t, e, cfg)
+func dependsOn(st workflow.Stage, deps ...string) workflow.Stage {
+	st.DependsOn = append([]string{}, deps...)
+	return st
+}
 
-	run, err := e.Run("ci:queue", runhistory.TriggerManual, true)
+// TestJoinWaitsForEveryDependency is the A -> B <- C case: A and C are
+// roots and start together, and B starts only once both have finished.
+func TestJoinWaitsForEveryDependency(t *testing.T) {
+	e, _ := newTestEngine(t, nil)
+	dir := t.TempDir()
+	a, c, seen := filepath.Join(dir, "a"), filepath.Join(dir, "c"), filepath.Join(dir, "seen")
+	mustRegister(t, e, script("join",
+		dependsOn(stage("A", "sleep 0.1; touch "+a)),
+		dependsOn(stage("C", "sleep 0.4; touch "+c)),
+		dependsOn(stage("B", fmt.Sprintf("test -f %s && test -f %s && touch %s", a, c, seen)), "A", "C")))
+
+	start := time.Now()
+	run, err := e.Run("ci:join", runhistory.TriggerManual, true)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if run.Status != runhistory.StatusSuccess {
+		t.Fatalf("run: want success, got %q (%s)", run.Status, run.Error)
+	}
+	if _, err := os.Stat(seen); err != nil {
+		t.Error("B must start only after both A and C finished")
+	}
+	// In sequence the roots would take 0.5 s; together, about 0.4 s.
+	if elapsed := time.Since(start); elapsed > 480*time.Millisecond {
+		t.Errorf("roots must start concurrently, run took %s", elapsed)
+	}
+	if run.Stages[2].StartedAt.Before(run.Stages[1].EndedAt) {
+		t.Errorf("B started %s, before C ended %s", run.Stages[2].StartedAt, run.Stages[1].EndedAt)
+	}
+}
+
+// TestFailedDependencyBlocksOnlyItsBranch: B depends on a failed A and
+// is never started, while C — unrelated to A — still runs.
+func TestFailedDependencyBlocksOnlyItsBranch(t *testing.T) {
+	e, _ := newTestEngine(t, nil)
+	dir := t.TempDir()
+	b, c := filepath.Join(dir, "b"), filepath.Join(dir, "c")
+	mustRegister(t, e, script("branch",
+		dependsOn(stage("A", "exit 2")),
+		dependsOn(stage("B", "touch "+b), "A"),
+		dependsOn(stage("C", "touch "+c))))
+
+	run, err := e.Run("ci:branch", runhistory.TriggerManual, true)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if run.Status != runhistory.StatusFailed {
-		t.Errorf("run status: want failed, got %q", run.Status)
+		t.Errorf("run: want failed, got %q", run.Status)
+	}
+	if run.Stages[1].Status != runhistory.StatusPending {
+		t.Errorf("B: want pending, got %q", run.Stages[1].Status)
+	}
+	if _, err := os.Stat(b); err == nil {
+		t.Error("B must not run after its dependency failed")
+	}
+	if run.Stages[2].Status != runhistory.StatusSuccess {
+		t.Errorf("C: want success, got %q", run.Stages[2].Status)
+	}
+	if _, err := os.Stat(c); err != nil {
+		t.Error("C must run: it does not depend on A")
+	}
+}
+
+// TestContinueOnErrorIsDecidedByTheDependent: A fails and feeds two
+// stages. B lists A in continue_on_error and runs; C does not and stays
+// pending. A itself is recorded failed either way, and so is the run.
+func TestContinueOnErrorIsDecidedByTheDependent(t *testing.T) {
+	e, _ := newTestEngine(t, nil)
+	dir := t.TempDir()
+	b, c := filepath.Join(dir, "b"), filepath.Join(dir, "c")
+	tolerant := dependsOn(stage("B", "touch "+b), "A")
+	tolerant.ContinueOnError = []string{"A"}
+	mustRegister(t, e, script("soft",
+		stage("A", "exit 2"),
+		tolerant,
+		dependsOn(stage("C", "touch "+c), "A")))
+
+	run, err := e.Run("ci:soft", runhistory.TriggerManual, true)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if run.Stages[0].Status != runhistory.StatusFailed || run.Stages[0].ExitCode != 2 {
+		t.Errorf("A: want failed/2, got %s/%d", run.Stages[0].Status, run.Stages[0].ExitCode)
 	}
 	if run.Stages[1].Status != runhistory.StatusSuccess {
-		t.Errorf("stage 2 must run after stage 1 failed, got %q", run.Stages[1].Status)
+		t.Errorf("B tolerates A: want success, got %q", run.Stages[1].Status)
 	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Error("stage 3 must have run")
+	if _, err := os.Stat(b); err != nil {
+		t.Error("B must have run")
 	}
-	if !strings.Contains(run.Error, `"one"`) || !strings.Contains(run.Error, `"three"`) {
-		t.Errorf("run error must name both failed stages, got %q", run.Error)
+	if run.Stages[2].Status != runhistory.StatusPending {
+		t.Errorf("C does not tolerate A: want pending, got %q", run.Stages[2].Status)
+	}
+	if _, err := os.Stat(c); err == nil {
+		t.Error("C must not run")
+	}
+	if run.Status != runhistory.StatusFailed || !strings.Contains(run.Error, `"A"`) || !strings.Contains(run.Error, "not run: C") {
+		t.Errorf("run: want failed naming A and C, got %q (%s)", run.Status, run.Error)
+	}
+}
+
+// TestContinueOnErrorCoversOnlyListedDependencies: tolerating one
+// failed dependency does not excuse another.
+func TestContinueOnErrorCoversOnlyListedDependencies(t *testing.T) {
+	e, _ := newTestEngine(t, nil)
+	join := dependsOn(stage("J", "true"), "A", "B")
+	join.ContinueOnError = []string{"A"}
+	mustRegister(t, e, script("partial",
+		dependsOn(stage("A", "exit 1")),
+		dependsOn(stage("B", "exit 1")),
+		join))
+
+	run, err := e.Run("ci:partial", runhistory.TriggerManual, true)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if run.Stages[2].Status != runhistory.StatusPending {
+		t.Errorf("J: B failed and is not tolerated, want pending, got %q", run.Stages[2].Status)
 	}
 }
 
@@ -375,7 +477,7 @@ func TestStageTimeoutKillsTheProcessGroup(t *testing.T) {
 	e, _ := newTestEngine(t, nil)
 	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
 
-	cfg := workflow.Config{Category: "ci", Name: "slow", Stages: []workflow.Stage{{
+	cfg := workflow.Config{Namespace: "ci", Name: "slow", Stages: []workflow.Stage{{
 		Name:    "hang",
 		Script:  fmt.Sprintf("sleep 60 & echo $! > %s; sleep 60", pidFile),
 		Timeout: "300ms",
@@ -415,7 +517,7 @@ func TestBaseEnvReachesTheStage(t *testing.T) {
 	outFile := filepath.Join(t.TempDir(), "marker")
 
 	cfg := workflow.Config{
-		Category: "ci", Name: "env",
+		Namespace: "ci", Name: "env",
 		BaseEnv: []string{"PM2_WF_MARKER=from-base-env"},
 		Env:     map[string]string{"WORKFLOW_LEVEL": "yes"},
 		Stages: []workflow.Stage{{
@@ -472,7 +574,7 @@ func TestRegisterRejectsCyclesWithoutChangingAnything(t *testing.T) {
 	_, _, err = e.Register([]workflow.Config{
 		script("a", workflow.Stage{Name: "c", Workflow: "ci:b"}),
 		script("b", workflow.Stage{Name: "c", Workflow: "ci:a"}),
-	})
+	}, false)
 	if err == nil || !strings.Contains(err.Error(), "workflow cycle") {
 		t.Fatalf("want a cycle rejection, got %v", err)
 	}
@@ -544,7 +646,7 @@ func TestRegisterWarnsAboutDanglingReference(t *testing.T) {
 	e, _ := newTestEngine(t, nil)
 	_, warnings, err := e.Register([]workflow.Config{
 		script("caller", workflow.Stage{Name: "call", Workflow: "ci:elsewhere"}),
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("a dangling reference must not fail registration: %v", err)
 	}

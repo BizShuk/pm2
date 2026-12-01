@@ -39,9 +39,14 @@
 // ─── WorkflowConfig fields ─────────────────────────────────────────
 //
 //   name       string   Required — there is no filename to derive one from
-//   category   string   Grouping label (default: "default")
-//   stages     []Stage  At least one; run in declaration order
-//   cron       string   Schedule for the whole workflow
+//   namespace     string   Same namespace space as apps (default: "default")
+//   stages        []Stage  At least one; started as depends_on allows
+//   cron          string   Schedule for the whole workflow
+//   cron_restart  string   Schedule that stops the run in flight and reruns all
+//   watch         bool     Restart when a script stage's file changes
+//   max_restarts  int      Auto-retry a failed run up to N times (default: 0)
+//   optional      bool     Register paused unless --all / --with
+//   (script, args, instances do not apply: the stages are the command)
 //   env        {}       Merged into every script stage
 //   cwd        string   Default working directory (default: this file's dir)
 //   timeout    string   Go duration, e.g. "30m" — per-stage ceiling
@@ -200,17 +205,22 @@ module.exports = {
         // ──────────────────────────────────────────────────────────
         {
             name: "nightly",
-            category: "ci",
+            namespace: "ci",
             cron: "0 2 * * *",
             timeout: "30m",
             env: { CI: "1" },
             stages: [
                 // Inline command to fast-forward pull the latest code
                 { name: "pull", script: "./scripts/pull.sh", args: ["--ff-only"] },
-                // Run registered task once without supervisor restart or schedule
+                // Run registered task once without supervisor restart or schedule.
+                // No depends_on: waits for the previous stage ("pull").
                 { name: "test", task: "Disk Analysis - Daily" },
-                // Run deployment workflow inline and wait for it
-                { name: "ship", workflow: "ci:deploy" }
+                // depends_on: [] → root, runs alongside "pull".
+                { name: "lint", script: "make lint", depends_on: [] },
+                // Join: run deployment workflow after "test" and "lint" ended.
+                // continue_on_error lives on the dependent: "ship" tolerates a
+                // failed "lint" but still needs "test" to succeed.
+                { name: "ship", workflow: "ci:deploy", depends_on: ["test", "lint"], continue_on_error: ["lint"] }
             ]
         },
 
@@ -223,7 +233,7 @@ module.exports = {
         // network by default.
         {
             name: "deploy",
-            category: "ci",
+            namespace: "ci",
             cwd: "/srv/app",
             stages: [
                 // Build application assets with a 10-minute timeout ceiling

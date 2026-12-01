@@ -76,17 +76,24 @@ func writeAppJS(output *strings.Builder, app renderedApp) {
 }
 
 func writeWorkflowJS(output *strings.Builder, wf renderedWorkflow) {
-	fmt.Fprintf(output, "%s// %s:%s\n", appIndent, wf.Category, wf.Name)
+	fmt.Fprintf(output, "%s// %s:%s\n", appIndent, wf.Namespace, wf.Name)
 
 	output.WriteString(appIndent + "{\n")
 	writeJSString(output, fieldIndent, "name", wf.Name)
-	writeJSString(output, fieldIndent, "category", wf.Category)
+	writeJSString(output, fieldIndent, "namespace", wf.Namespace)
 	writeJSString(output, fieldIndent, "cron", wf.Cron)
+	writeJSString(output, fieldIndent, "cron_restart", wf.CronRestart)
+	if wf.MaxRestarts > 0 {
+		fmt.Fprintf(output, "%smax_restarts: %d,\n", fieldIndent, wf.MaxRestarts)
+	}
 	writeJSString(output, fieldIndent, "timeout", wf.Timeout)
 	writeJSString(output, fieldIndent, "cwd", wf.CWD)
+	if wf.Watch {
+		output.WriteString(fieldIndent + "watch: true,\n")
+	}
 	writeJSEnv(output, fieldIndent, wf.Env)
-	if wf.ContinueOnError {
-		output.WriteString(fieldIndent + "continue_on_error: true,\n")
+	if wf.Optional {
+		output.WriteString(fieldIndent + "optional: true,\n")
 	}
 
 	output.WriteString(fieldIndent + "stages: [\n")
@@ -100,6 +107,10 @@ func writeWorkflowJS(output *strings.Builder, wf renderedWorkflow) {
 		writeJSEnv(output, stageField, st.Env)
 		writeJSString(output, stageField, "cwd", st.CWD)
 		writeJSString(output, stageField, "timeout", st.Timeout)
+		writeJSStringList(output, stageField, "depends_on", st.DependsOn)
+		if len(st.ContinueOnError) > 0 {
+			writeJSStringList(output, stageField, "continue_on_error", st.ContinueOnError)
+		}
 		output.WriteString(stageIndent + "}")
 		if i < len(wf.Stages)-1 {
 			output.WriteString(",")
@@ -108,6 +119,20 @@ func writeWorkflowJS(output *strings.Builder, wf renderedWorkflow) {
 	}
 	output.WriteString(fieldIndent + "],\n")
 	output.WriteString(appIndent + "}")
+}
+
+// writeJSStringList writes nothing for nil and `[]` for an empty list,
+// so depends_on keeps its implicit previous-stage dependency apart from
+// an explicit root.
+func writeJSStringList(output *strings.Builder, indent, key string, values []string) {
+	if values == nil {
+		return
+	}
+	quoted := make([]string, len(values))
+	for i, v := range values {
+		quoted[i] = strconv.Quote(v)
+	}
+	fmt.Fprintf(output, "%s%s: [%s],\n", indent, key, strings.Join(quoted, ", "))
 }
 
 func writeJSArgs(output *strings.Builder, indent string, args []string) {

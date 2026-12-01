@@ -56,7 +56,7 @@ var WizardCmd = &cobra.Command{
 		"workflow stage is picked from the apps and workflows this session declared, " +
 		"so no key has to be typed from memory. " +
 		"If the output file already exists, wizard merges the new apps and workflows " +
-		"into it by default (apps by name, workflows by category:name); pass --force " +
+		"into it by default (apps by name, workflows by namespace:name); pass --force " +
 		"to replace, or --no-merge to abort.",
 	Args: cobra.NoArgs,
 	RunE: runEcoInteractive,

@@ -19,6 +19,7 @@ import (
 //
 //   - list.go — declared workflows and their latest outcome (RPC)
 //   - run.go  — trigger one run (RPC)
+//   - control.go — restart / retry / pause / resume (RPC)
 //   - runs.go — run history, straight off disk
 //   - show.go — one run in detail, straight off disk
 var WorkflowCmd = &cobra.Command{
@@ -26,7 +27,7 @@ var WorkflowCmd = &cobra.Command{
 	Short: "Run and inspect multi-stage workflows",
 	Args:  cobra.NoArgs,
 	RunE: func(_ *cobra.Command, _ []string) error {
-		return fmt.Errorf("pm2 workflow requires a subcommand (list | run | runs | show)")
+		return fmt.Errorf("pm2 workflow requires a subcommand (list | run | restart | retry | pause | resume | runs | show)")
 	},
 }
 
@@ -34,6 +35,10 @@ func init() {
 	WorkflowCmd.AddCommand(
 		workflowcmd.ListCmd,
 		workflowcmd.RunCmd,
+		workflowcmd.RestartCmd,
+		workflowcmd.RetryCmd,
+		workflowcmd.PauseCmd,
+		workflowcmd.ResumeCmd,
 		workflowcmd.RunsCmd,
 		workflowcmd.ShowCmd,
 	)

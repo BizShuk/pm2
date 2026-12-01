@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"strings"
 	"time"
 
 	"github.com/bizshuk/pm2/runhistory"
@@ -26,15 +27,20 @@ type StageRun struct {
 	LogName    string
 	ChildRunID string
 	Error      string
+
+	// CarriedFrom marks a stage a retry did not execute because it had
+	// already succeeded in that run.
+	CarriedFrom string
 }
 
 // Run is the in-memory state of one workflow execution.
 type Run struct {
 	ID          string
-	Category    string
+	Namespace   string
 	Name        string
 	Trigger     string
 	ParentRunID string
+	BasedOn     string
 	Depth       int
 	Params      map[string]string
 	StartedAt   time.Time
@@ -42,19 +48,25 @@ type Run struct {
 	Status      runhistory.Status
 	Error       string
 	Stages      []StageRun
+	// LogName is the basename of the run's own log; see
+	// runhistory.RunLogName.
+	LogName string
 }
 
 // Key is the workflow identity this run belongs to.
-func (r Run) Key() string { return r.Category + ":" + r.Name }
+func (r Run) Key() string { return r.Namespace + ":" + r.Name }
 
-// CurrentStage names the stage in flight, or "" when none is.
+// CurrentStage names the stages in flight, comma-separated in
+// declaration order, or "" when none is. Independent stages run
+// concurrently, so there may be more than one.
 func (r Run) CurrentStage() string {
+	var names []string
 	for _, st := range r.Stages {
-		if st.Status == "" {
-			return st.Name
+		if st.Status == runhistory.StatusRunning {
+			names = append(names, st.Name)
 		}
 	}
-	return ""
+	return strings.Join(names, ", ")
 }
 
 // Record projects a finished run into the durable form. It is the single
@@ -74,15 +86,18 @@ func (r Run) Record() runhistory.WorkflowRecord {
 			Log:        st.LogName,
 			ChildRunID: st.ChildRunID,
 			Error:      st.Error,
+
+			CarriedFrom: st.CarriedFrom,
 		})
 	}
 	return runhistory.WorkflowRecord{
 		RunID:       r.ID,
 		Workflow:    r.Key(),
-		Category:    r.Category,
+		Namespace:   r.Namespace,
 		Name:        r.Name,
 		Trigger:     r.Trigger,
 		ParentRunID: r.ParentRunID,
+		BasedOn:     r.BasedOn,
 		Depth:       r.Depth,
 		StartedAt:   r.StartedAt,
 		FinishedAt:  r.EndedAt,
@@ -91,6 +106,7 @@ func (r Run) Record() runhistory.WorkflowRecord {
 		Params:      r.Params,
 		Stages:      stages,
 		Error:       r.Error,
+		Log:         r.LogName,
 	}
 }
 
@@ -106,8 +122,23 @@ func durationMS(start, end time.Time) int64 {
 // both render.
 type Status struct {
 	Config
-	Running    bool              `json:"running"`
-	RunID      string            `json:"run_id,omitempty"`
-	LastStatus runhistory.Status `json:"last_status,omitempty"`
-	LastRunAt  time.Time         `json:"last_run_at,omitzero"`
+	// StageStatus is each stage's status in the run in flight, or else
+	// in the most recent finished run — what the monitor draws beside
+	// every stage.
+	StageStatus map[string]runhistory.Status `json:"stage_status,omitempty"`
+	Running     bool                         `json:"running"`
+	RunID       string                       `json:"run_id,omitempty"`
+	LastStatus  runhistory.Status            `json:"last_status,omitempty"`
+	LastRunAt   time.Time                    `json:"last_run_at,omitzero"`
+	// Restarts counts the automatic retries since the last run that was
+	// not one — the workflow's ↺, bounded by MaxRestarts.
+	Restarts int `json:"restarts"`
+
+	// LogFile is the absolute path of RunID's run log, and StageLogs of
+	// each stage's log in that run. Resolved by the daemon, as a task's
+	// LogFile is, so a reader never re-derives a path. A stage absent
+	// from StageLogs did not execute in that run: it never started, or a
+	// retry carried its success over from an earlier one.
+	LogFile   string            `json:"log_file,omitempty"`
+	StageLogs map[string]string `json:"stage_logs,omitempty"`
 }

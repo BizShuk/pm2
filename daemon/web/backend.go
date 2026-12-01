@@ -86,7 +86,7 @@ type HistoryReader interface {
 // WorkflowSummary is one declared workflow plus its latest outcome.
 type WorkflowSummary struct {
 	Key        string    `json:"key"`
-	Category   string    `json:"category"`
+	Namespace  string    `json:"namespace"`
 	Name       string    `json:"name"`
 	Cron       string    `json:"cron,omitempty"`
 	Stages     []string  `json:"stages"`

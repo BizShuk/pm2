@@ -41,6 +41,10 @@ const (
 	CmdWorkflowRun      CommandType = "workflow_run"
 	CmdWorkflowDelete   CommandType = "workflow_delete"
 	CmdWorkflowStop     CommandType = "workflow_stop"
+	CmdWorkflowRestart  CommandType = "workflow_restart"
+	CmdWorkflowRetry    CommandType = "workflow_retry"
+	CmdWorkflowPause    CommandType = "workflow_pause"
+	CmdWorkflowResume   CommandType = "workflow_resume"
 
 	// Remote hub management (always executed on the local daemon).
 	CmdRemoteConnect    CommandType = "remote_connect"

@@ -28,11 +28,11 @@ func askOneWorkflow(
 ) (workflow.Config, error) {
 	var wf workflow.Config
 
-	category, err := promptLine(reader, output, "Category", workflow.DefaultCategory)
+	namespace, err := promptLine(reader, output, "Namespace", workflow.DefaultNamespace)
 	if err != nil {
 		return wf, err
 	}
-	wf.Category = strings.TrimSpace(category)
+	wf.Namespace = strings.TrimSpace(namespace)
 
 	name, err := promptLine(reader, output, "Name", defaultWorkflowName)
 	if err != nil {
@@ -49,6 +49,19 @@ func askOneWorkflow(
 	}
 	wf.Cron = resolveCronSchedule(cron)
 
+	cronRestart, err := promptLine(reader, output, "Cron restart ("+cronOptionPrompt+")", "")
+	if err != nil {
+		return wf, err
+	}
+	wf.CronRestart = resolveCronSchedule(cronRestart)
+
+	// Zero, not the task default: a failed run has already been
+	// reported, and retrying it repeats its stages' side effects.
+	wf.MaxRestarts, err = promptNonNegativeInt(reader, output, "Max automatic retries of a failed run", 0)
+	if err != nil {
+		return wf, err
+	}
+
 	wf.Timeout, err = promptDuration(reader, output, "Timeout (e.g. 30m; blank = no limit)")
 	if err != nil {
 		return wf, err
@@ -60,10 +73,21 @@ func askOneWorkflow(
 	}
 	wf.CWD = strings.TrimSpace(cwd)
 
+	wf.Watch, err = promptYesNo(reader, output, "Watch mode (restart when a stage script file changes)?", false)
+	if err != nil {
+		return wf, err
+	}
+
 	wf.Env, err = promptEnvVars(reader, output)
 	if err != nil {
 		return wf, err
 	}
+
+	optionalChoice, err := promptChoice(reader, output, "Optional", optionalOptions, 1)
+	if err != nil {
+		return wf, err
+	}
+	wf.Optional = optionalChoice == 1
 
 	wf.Stages, err = collectStages(reader, output, known)
 	if err != nil {

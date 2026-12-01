@@ -25,11 +25,7 @@ func RenderLayout(ctx ViewContext) string {
 	leftW := leftColumnWidth(ctx)
 	rw := ctx.Width - leftW - 1
 
-	leftBody := RenderLeftPane(ctx, leftW, contentH)
-	if ctx.WfScope {
-		leftBody = RenderWorkflowPane(ctx, leftW, contentH)
-	}
-	left := lipgloss.NewStyle().Width(leftW).Height(contentH).Render(leftBody)
+	left := lipgloss.NewStyle().Width(leftW).Height(contentH).Render(RenderLeftPane(ctx, leftW, contentH))
 
 	div := lipgloss.NewStyle().Width(1).Height(contentH).Foreground(theme.Border).
 		Render(strings.Repeat("│\n", contentH-1) + "│")
@@ -45,35 +41,39 @@ func RenderLayout(ctx ViewContext) string {
 		RenderFooter(ctx))
 }
 
-// RenderRightPane renders the right panel: detail + logs (when height
-// allows). Pure function — see ViewContext.
+// RenderRightPane renders the right panel: the selected row's detail —
+// a process's fields, or a workflow's fields and stages — above its log
+// tail when height allows. Pure function — see ViewContext.
 func RenderRightPane(ctx ViewContext, w, h int) string {
-	if ctx.WfScope {
-		if len(ctx.Workflows) == 0 {
-			return lipgloss.NewStyle().Width(w).Padding(1, 2).Foreground(theme.Muted).
-				Render("no workflows\ndeclare them in the workflows: block, then: pm2 apply")
-		}
-		return RenderWorkflowDetail(ctx.Workflows[min(ctx.WfSelected, len(ctx.Workflows)-1)], w)
+	if wf, ok := ctx.SelectedWorkflow(); ok {
+		detail := RenderWorkflowDetail(wf, w, ctx.StageFocus, ctx.StageSelected)
+		title, empty := workflowLogTitle(wf, ctx.StageFocus, ctx.StageSelected)
+		return withLogs(detail, title, ctx.Logs, empty, w, h)
 	}
-	if len(ctx.Procs) == 0 {
+	p, ok := ctx.SelectedProc()
+	if !ok {
 		return lipgloss.NewStyle().Width(w).Padding(1, 2).Foreground(theme.Muted).
 			Render("no tasks\nrun config: pm2 task start [ecosystem.config.js]")
 	}
-	p := ctx.Procs[ctx.Selected]
 	if ctx.LogFocus {
 		// In log-focus mode the detail block is hidden and the log tail
 		// fills the full right-pane height. RenderLogs already pads
 		// short tails and shows "loading..." for the in-flight state.
-		return RenderLogs(p.Name, ctx.Logs, w, h)
+		return RenderLogs(p.Name, ctx.Logs, noLogEntries, w, h)
 	}
-	detail := RenderDetail(p, w)
+	return withLogs(RenderDetail(p, w), p.Name, ctx.Logs, noLogEntries, w, h)
+}
+
+// withLogs stacks the log tail under a detail block, giving it whatever
+// height the detail leaves; a pane too short for one log row shows the
+// detail alone.
+func withLogs(detail, title string, logs []string, empty string, w, h int) string {
 	detailHeight := lipgloss.Height(detail)
 	if h < detailHeight+2 {
 		return detail
 	}
 	logH := h - detailHeight - 2 // detail block + log header + at least one log row
-	logs := RenderLogs(p.Name, ctx.Logs, w, logH)
-	return detail + "\n" + logs
+	return detail + "\n" + RenderLogs(title, logs, empty, w, logH)
 }
 
 // leftColumnWidth picks the left-panel column width so that process
@@ -82,11 +82,9 @@ func RenderRightPane(ctx ViewContext, w, h int) string {
 func leftColumnWidth(ctx ViewContext) int {
 	w := 34
 
-	if ctx.WfScope {
-		for _, wf := range ctx.Workflows {
-			if ideal := len(workflowLabel(wf)) + len(workflowState(wf)) + 5; ideal > w {
-				w = ideal
-			}
+	for _, wf := range ctx.Workflows {
+		if ideal := len(wf.Name) + len(workflowState(wf)) + 5; ideal > w {
+			w = ideal
 		}
 	}
 	if len(ctx.Procs) > 0 {

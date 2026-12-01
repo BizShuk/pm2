@@ -48,7 +48,7 @@ func (pm *ProcessManager) WebWorkflows() []web.WorkflowSummary {
 			stages = append(stages, stage.Name)
 		}
 		out = append(out, web.WorkflowSummary{
-			Key: st.Key(), Category: st.Category, Name: st.Name,
+			Key: st.Key(), Namespace: st.Namespace, Name: st.Name,
 			Cron: st.Cron, Stages: stages,
 			Running: st.Running, RunID: st.RunID,
 			LastStatus: string(st.LastStatus), LastRunAt: st.LastRunAt,
@@ -255,7 +255,7 @@ func (r remoteWebBackend) ListWorkflows() []web.WorkflowSummary {
 			stages = append(stages, stage.Name)
 		}
 		out = append(out, web.WorkflowSummary{
-			Key: st.Key(), Category: st.Category, Name: st.Name,
+			Key: st.Key(), Namespace: st.Namespace, Name: st.Name,
 			Cron: st.Cron, Stages: stages,
 			Running: st.Running, RunID: st.RunID,
 			LastStatus: string(st.LastStatus), LastRunAt: st.LastRunAt,

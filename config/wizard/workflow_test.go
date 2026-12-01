@@ -32,12 +32,16 @@ func collectWith(t *testing.T, lines []string) (Ecosystem, string) {
 func TestCollectAnswersWorkflowStages(t *testing.T) {
 	lines := append(append([]string{}, appAnswers...),
 		"y",       // add a workflow
-		"ci",      // category
+		"ci",      // namespace
 		"build",   // name
 		"",        // cron
+		"",        // cron restart
+		"2",       // max retries
 		"30m",     // timeout
 		"",        // cwd
+		"y",       // watch
 		"",        // env
+		"1",       // optional → yes
 		"1",       // stage type → script
 		"unit",    // stage name
 		"npm",     // script
@@ -59,8 +63,11 @@ func TestCollectAnswersWorkflowStages(t *testing.T) {
 		t.Fatalf("expected 1 workflow, got %d\n%s", len(doc.Workflows), out)
 	}
 	wf := doc.Workflows[0]
-	if wf.Category != "ci" || wf.Name != "build" {
-		t.Errorf("key = %s:%s, want ci:build", wf.Category, wf.Name)
+	if wf.MaxRestarts != 2 || !wf.Watch || !wf.Optional {
+		t.Errorf("task fields: max_restarts=%d watch=%v optional=%v, want 2/true/true", wf.MaxRestarts, wf.Watch, wf.Optional)
+	}
+	if wf.Namespace != "ci" || wf.Name != "build" {
+		t.Errorf("key = %s:%s, want ci:build", wf.Namespace, wf.Name)
 	}
 	if wf.Timeout != "30m" {
 		t.Errorf("timeout = %q, want 30m", wf.Timeout)
@@ -94,7 +101,7 @@ func TestCollectAnswersWorkflowStages(t *testing.T) {
 // the user does not have to remember a "<namespace>:<name>" key.
 func TestTaskStagePickerOffersDeclaredApps(t *testing.T) {
 	lines := append(append([]string{}, appAnswers...),
-		"y", "", "", "", "", "", "", // workflow header, all defaults
+		"y", "", "", "", "", "", "", "", "", "", "", // workflow header, all defaults
 		"2", "run", "1", "", "n", "n",
 	)
 	doc, out := collectWith(t, lines)
@@ -112,7 +119,7 @@ func TestTaskStagePickerOffersDeclaredApps(t *testing.T) {
 // other question has been asked.
 func TestWorkflowStageRequiresATarget(t *testing.T) {
 	lines := append(append([]string{}, appAnswers...),
-		"y", "", "", "", "", "", "",
+		"y", "", "", "", "", "", "", "", "", "", "",
 		"1", "empty", "", "", "", "", "",
 	)
 	var out bytes.Buffer
@@ -131,14 +138,16 @@ func TestRenderedWorkflowReloads(t *testing.T) {
 	doc := Ecosystem{
 		Apps: []process.AppConfig{DefaultApp()},
 		Workflows: []workflow.Config{{
-			Category: "ci",
-			Name:     "build",
-			Cron:     "0 3 * * *",
-			Timeout:  "30m",
-			Env:      map[string]string{"CI": "1"},
+			Namespace: "ci",
+			Name:      "build",
+			Cron:      "0 3 * * *",
+			Timeout:   "30m",
+			Env:       map[string]string{"CI": "1"},
 			Stages: []workflow.Stage{
 				{Name: "unit", Script: "npm", Args: []string{"test"}, Timeout: "5m"},
 				{Name: "bounce", Task: "Agent:App - On Demand"},
+				{Name: "lint", Script: "make lint", DependsOn: []string{}},
+				{Name: "ship", Script: "make ship", DependsOn: []string{"bounce", "lint"}, ContinueOnError: []string{"lint"}},
 			},
 		}},
 	}
@@ -169,8 +178,18 @@ func TestRenderedWorkflowReloads(t *testing.T) {
 		if got.Cron != "0 3 * * *" || got.Timeout != "30m" {
 			t.Errorf("%s: cron/timeout = %q/%q", tc.format, got.Cron, got.Timeout)
 		}
-		if len(got.Stages) != 2 {
-			t.Fatalf("%s: expected 2 stages, got %d", tc.format, len(got.Stages))
+		if len(got.Stages) != 4 {
+			t.Fatalf("%s: expected 4 stages, got %d", tc.format, len(got.Stages))
+		}
+		if got.Stages[1].DependsOn != nil {
+			t.Errorf("%s: implicit depends_on must stay absent, got %#v\n%s", tc.format, got.Stages[1].DependsOn, data)
+		}
+		if got.Stages[2].DependsOn == nil || len(got.Stages[2].DependsOn) != 0 {
+			t.Errorf("%s: root stage depends_on = %#v\n%s", tc.format, got.Stages[2].DependsOn, data)
+		}
+		if strings.Join(got.Stages[3].DependsOn, ",") != "bounce,lint" ||
+			strings.Join(got.Stages[3].ContinueOnError, ",") != "lint" {
+			t.Errorf("%s: join = %#v / %#v", tc.format, got.Stages[3].DependsOn, got.Stages[3].ContinueOnError)
 		}
 		if got.Stages[0].Kind() != workflow.StageScript {
 			t.Errorf("%s: stage 1 kind = %q", tc.format, got.Stages[0].Kind())
@@ -204,7 +223,7 @@ func TestRenderOmitsEmptyWorkflowBlock(t *testing.T) {
 // shell, and it must never reach a file people commit.
 func TestRenderedWorkflowOmitsRuntimeFields(t *testing.T) {
 	doc := Ecosystem{Workflows: []workflow.Config{{
-		Category:   "ci",
+		Namespace:  "ci",
 		Name:       "build",
 		ConfigFile: "/tmp/other/ecosystem.config.js",
 		BaseEnv:    []string{"AWS_SECRET_ACCESS_KEY=hunter2"},
@@ -228,19 +247,19 @@ func TestRenderedWorkflowOmitsRuntimeFields(t *testing.T) {
 
 // TestMergeDocumentsKeepsWorkflowsByKey checks the workflow half of the
 // merge uses the daemon's identity, so two workflows sharing a name in
-// different categories both survive.
+// different namespaces both survive.
 func TestMergeDocumentsKeepsWorkflowsByKey(t *testing.T) {
-	mk := func(category, name string) workflow.Config {
+	mk := func(namespace, name string) workflow.Config {
 		return workflow.Config{
-			Category: category,
-			Name:     name,
-			Stages:   []workflow.Stage{{Name: "s", Script: "true"}},
+			Namespace: namespace,
+			Name:      name,
+			Stages:    []workflow.Stage{{Name: "s", Script: "true"}},
 		}
 	}
 	existing := Ecosystem{Workflows: []workflow.Config{mk("ci", "build")}}
 	incoming := Ecosystem{Workflows: []workflow.Config{
 		mk("ci", "build"),      // duplicate key → skipped
-		mk("nightly", "build"), // same name, other category → kept
+		mk("nightly", "build"), // same name, other namespace → kept
 	}}
 
 	merged, counts := mergeDocuments(existing, incoming)
@@ -260,8 +279,8 @@ func TestMergeDocumentsKeepsWorkflowsByKey(t *testing.T) {
 func TestWriteEcosystemFileRejectsCycle(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "ecosystem.config.js")
 	doc := Ecosystem{Workflows: []workflow.Config{
-		{Category: "ci", Name: "a", Stages: []workflow.Stage{{Name: "s", Workflow: "ci:b"}}},
-		{Category: "ci", Name: "b", Stages: []workflow.Stage{{Name: "s", Workflow: "ci:a"}}},
+		{Namespace: "ci", Name: "a", Stages: []workflow.Stage{{Name: "s", Workflow: "ci:b"}}},
+		{Namespace: "ci", Name: "b", Stages: []workflow.Stage{{Name: "s", Workflow: "ci:a"}}},
 	}}
 	ctx := WizardContext{
 		In:     strings.NewReader(""),
@@ -288,9 +307,9 @@ func TestWriteEcosystemFileRejectsCycle(t *testing.T) {
 func TestWriteEcosystemFileWarnsOnDanglingTaskRef(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "ecosystem.config.js")
 	doc := Ecosystem{Workflows: []workflow.Config{{
-		Category: "ci",
-		Name:     "build",
-		Stages:   []workflow.Stage{{Name: "s", Task: "nowhere:api"}},
+		Namespace: "ci",
+		Name:      "build",
+		Stages:    []workflow.Stage{{Name: "s", Task: "nowhere:api"}},
 	}}}
 	var errOut bytes.Buffer
 	ctx := WizardContext{

@@ -32,15 +32,28 @@ func (pingManager) KillAll()                       {}
 func (pingManager) Ping()                          {}
 func (pingManager) Status() process.DaemonInfo     { return process.DaemonInfo{} }
 
-func (pingManager) RegisterWorkflows(_ []workflow.Config) ([]string, []string, error) {
+func (pingManager) RegisterWorkflows(_ []workflow.Config, _ bool) ([]string, []string, error) {
 	return nil, nil, nil
 }
 func (pingManager) ListWorkflows() []workflow.Status { return nil }
-func (pingManager) RunWorkflow(_, _ string, _ bool) (workflow.Run, error) {
+func (pingManager) RunWorkflow(_, _ string, _ bool, _ []string) (workflow.Run, error) {
 	return workflow.Run{}, nil
 }
 func (pingManager) DeleteWorkflow(_ string) error  { return nil }
 func (pingManager) StopWorkflowRun(_ string) error { return nil }
+func (pingManager) RestartWorkflow(_ string, _ bool, _ []string) (workflow.Run, error) {
+	return workflow.Run{}, nil
+}
+func (pingManager) RetryWorkflow(_ string, _ bool, _ []string) (workflow.Run, error) {
+	return workflow.Run{}, nil
+}
+func (pingManager) PauseWorkflow(_ string) error  { return nil }
+func (pingManager) ResumeWorkflow(_ string) error { return nil }
+func (pingManager) RestartStage(_, _ string, _ bool, _ []string) (workflow.Run, error) {
+	return workflow.Run{}, nil
+}
+func (pingManager) PauseStage(_, _ string) error  { return nil }
+func (pingManager) ResumeStage(_, _ string) error { return nil }
 
 // TestListenRefusesSecondDaemon is the regression guard for the
 // split-brain bug: two daemons ran against one ~/.pm2 because Listen

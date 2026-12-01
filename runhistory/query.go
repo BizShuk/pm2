@@ -23,7 +23,7 @@ const (
 // recent DefaultLimit records of any name and status".
 type Query struct {
 	// Name matches a task's "ns:name" or bare name, or a workflow's
-	// "category:name" or bare name. Empty matches everything.
+	// "namespace:name" or bare name. Empty matches everything.
 	Name   string
 	Status Status
 	Limit  int
@@ -46,7 +46,7 @@ func (s *Store) RecentTasks(q Query) ([]TaskRecord, error) {
 // RecentWorkflows returns finished workflow records, newest first.
 func (s *Store) RecentWorkflows(q Query) ([]WorkflowRecord, error) {
 	return scan(WorkflowsDir(s.root), q.limit(), func(r WorkflowRecord) bool {
-		return matchName(q.Name, r.Category, r.Name) && matchStatus(q.Status, r.Status)
+		return matchName(q.Name, r.Namespace, r.Name) && matchStatus(q.Status, r.Status)
 	})
 }
 
@@ -80,9 +80,22 @@ func (s *Store) StageLogPath(workflow, runID, stage string) string {
 	return filepath.Join(WorkflowLogsDir(s.root), stageLogName(workflow, runID, stage))
 }
 
+// RunLogPath names the file a workflow run's own log was written to.
+func (s *Store) RunLogPath(workflow, runID string) string {
+	return filepath.Join(WorkflowLogsDir(s.root), RunLogName(workflow, runID))
+}
+
 // StageLogName builds the basename stored in StageRecord.Log.
 func StageLogName(workflow, runID, stage string) string {
 	return stageLogName(workflow, runID, stage)
+}
+
+// RunLogName builds the basename of a workflow run's own log: the run's
+// lifecycle events, and every stage's output prefixed with its stage
+// name, in the order they happened. Stored in WorkflowRecord.Log. It
+// cannot collide with a stage log, which always has one more component.
+func RunLogName(workflow, runID string) string {
+	return safeComponent(workflow) + "." + runID + ".log"
 }
 
 func stageLogName(workflow, runID, stage string) string {

@@ -500,12 +500,16 @@ func TestWizardEndToEndWorkflow(t *testing.T) {
 		"2",         // optional → no
 		"n",         // add another app? → no
 		"y",         // add a workflow? → yes
-		"ci",        // category
+		"ci",        // namespace
 		"nightly",   // name
 		"0 3 * * *", // cron
+		"",          // cron restart
+		"",          // max retries
 		"",          // timeout
 		"",          // cwd
+		"",          // watch
 		"",          // env
+		"",          // optional → no
 		"1",         // stage type → script
 		"unit",      // stage name
 		"make",      // script

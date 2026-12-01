@@ -61,7 +61,7 @@ func TestWorkflowRecordSchema(t *testing.T) {
 		RunID:      "20260828T030012-a1b2c3",
 		Kind:       KindWorkflow,
 		Workflow:   "ci:nightly",
-		Category:   "ci",
+		Namespace:  "ci",
 		Name:       "nightly",
 		Trigger:    TriggerWebhook,
 		StartedAt:  mustTime(t, "2026-08-28T03:00:00"),
@@ -80,7 +80,7 @@ func TestWorkflowRecordSchema(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	want := `{"run_id":"20260828T030012-a1b2c3","kind":"workflow","workflow":"ci:nightly",` +
-		`"category":"ci","name":"nightly","trigger":"webhook",` +
+		`"namespace":"ci","name":"nightly","trigger":"webhook",` +
 		`"started_at":"2026-08-28T03:00:00Z","finished_at":"2026-08-28T03:02:00Z",` +
 		`"duration_ms":120000,"status":"failed","params":{"DATE":"2026-08-28"},` +
 		`"stages":[{"name":"fetch","kind":"script","status":"success","exit_code":0},` +
@@ -178,7 +178,7 @@ func TestWorkflowRunOpensOneDayFile(t *testing.T) {
 	at := mustTime(t, "2026-08-28T03:00:12")
 	runID := NewRunID(at)
 	if err := s.AppendWorkflow(WorkflowRecord{
-		RunID: runID, Workflow: "ci:nightly", Category: "ci", Name: "nightly",
+		RunID: runID, Workflow: "ci:nightly", Namespace: "ci", Name: "nightly",
 		StartedAt: at, FinishedAt: at, Status: StatusSuccess,
 	}); err != nil {
 		t.Fatalf("append: %v", err)
@@ -367,7 +367,7 @@ func TestOversizedWorkflowRecordIsTruncated(t *testing.T) {
 	}
 	runID := NewRunID(time.Now())
 	if err := s.AppendWorkflow(WorkflowRecord{
-		RunID: runID, Workflow: "ci:big", Category: "ci", Name: "big",
+		RunID: runID, Workflow: "ci:big", Namespace: "ci", Name: "big",
 		Status: StatusSuccess, Params: huge,
 	}); err != nil {
 		t.Fatalf("append: %v", err)

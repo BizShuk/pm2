@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bizshuk/pm2/model"
+	"github.com/bizshuk/pm2/workflow"
 )
 
 // Handle reads one Request from conn, dispatches to the matching
@@ -184,11 +185,21 @@ func dispatch(req model.Request, m Manager) model.Response {
 		if req.Workflow == nil {
 			return model.Response{Error: "missing workflow payload"}
 		}
-		registered, warnings, err := m.RegisterWorkflows(req.Workflow.Configs)
+		registered, warnings, err := m.RegisterWorkflows(req.Workflow.Configs, req.Workflow.ApplyPaused)
 		if err != nil {
 			return model.Response{Error: err.Error()}
 		}
-		payload, _ := json.Marshal(model.RegisterResult{Registered: registered, Warnings: warnings})
+		result := model.RegisterResult{Registered: registered, Warnings: warnings}
+		want := make(map[string]bool, len(registered))
+		for _, key := range registered {
+			want[key] = true
+		}
+		for _, st := range m.ListWorkflows() {
+			if want[st.Key()] && st.Paused {
+				result.Paused = append(result.Paused, st.Key())
+			}
+		}
+		payload, _ := json.Marshal(result)
 		return model.Response{OK: true, Payload: payload}
 
 	case model.CmdWorkflowList:
@@ -204,7 +215,7 @@ func dispatch(req model.Request, m Manager) model.Response {
 		// connection on its own goroutine and SendRequest's read is
 		// already unbounded — but do not add a read deadline here, or
 		// long workflows will be silently capped by it.
-		run, err := m.RunWorkflow(req.Workflow.Ref, req.Workflow.Trigger(), req.Workflow.Wait)
+		run, err := m.RunWorkflow(req.Workflow.Ref, req.Workflow.Trigger(), req.Workflow.Wait, req.Workflow.Chain)
 		if err != nil {
 			return model.Response{Error: err.Error()}
 		}
@@ -216,6 +227,49 @@ func dispatch(req model.Request, m Manager) model.Response {
 			return model.Response{Error: "missing workflow payload"}
 		}
 		if err := m.DeleteWorkflow(req.Workflow.Ref); err != nil {
+			return model.Response{Error: err.Error()}
+		}
+		return model.Response{OK: true}
+
+	case model.CmdWorkflowRestart, model.CmdWorkflowRetry:
+		if req.Workflow == nil {
+			return model.Response{Error: "missing workflow payload"}
+		}
+		var run workflow.Run
+		var err error
+		switch {
+		case req.Workflow.Stage != "" && req.Command == model.CmdWorkflowRetry:
+			err = fmt.Errorf("retry acts on a whole workflow; restart the stage instead")
+		case req.Workflow.Stage != "":
+			run, err = m.RestartStage(req.Workflow.Ref, req.Workflow.Stage, req.Workflow.Wait, req.Workflow.Chain)
+		case req.Command == model.CmdWorkflowRetry:
+			run, err = m.RetryWorkflow(req.Workflow.Ref, req.Workflow.Wait, req.Workflow.Chain)
+		default:
+			run, err = m.RestartWorkflow(req.Workflow.Ref, req.Workflow.Wait, req.Workflow.Chain)
+		}
+		if err != nil {
+			return model.Response{Error: err.Error()}
+		}
+		payload, _ := json.Marshal(run)
+		return model.Response{OK: true, Payload: payload}
+
+	case model.CmdWorkflowPause, model.CmdWorkflowResume:
+		if req.Workflow == nil {
+			return model.Response{Error: "missing workflow payload"}
+		}
+		pause := req.Command == model.CmdWorkflowPause
+		var err error
+		switch {
+		case req.Workflow.Stage != "" && pause:
+			err = m.PauseStage(req.Workflow.Ref, req.Workflow.Stage)
+		case req.Workflow.Stage != "":
+			err = m.ResumeStage(req.Workflow.Ref, req.Workflow.Stage)
+		case pause:
+			err = m.PauseWorkflow(req.Workflow.Ref)
+		default:
+			err = m.ResumeWorkflow(req.Workflow.Ref)
+		}
+		if err != nil {
 			return model.Response{Error: err.Error()}
 		}
 		return model.Response{OK: true}

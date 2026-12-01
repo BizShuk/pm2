@@ -3,6 +3,7 @@ package wfengine
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -47,11 +48,25 @@ func (e *Engine) execStage(ctx context.Context, se stageExec, cfg workflow.Confi
 	defer out.Close()
 
 	cmd := executor.BuildCommand(se.Script, se.Args, se.BaseEnv, se.Env, se.CWD)
+	// The run's ancestry travels with the stage, so a `pm2 workflow run`
+	// inside its script reaches the daemon knowing where it came from.
+	// Appended last: a later duplicate wins in os/exec, so a chain the
+	// applying shell happened to carry in BaseEnv never shadows this one.
+	cmd.Env = append(cmd.Env, workflow.ChainEnv+"="+workflow.EncodeChain(ar.ancestry()))
 	// stdout and stderr share one file. A stage is one command with one
 	// story, and interleaving them is how a human reads it; the split
 	// pm2 keeps for a supervised task exists because two long-lived
 	// streams are worth separating, which a one-shot stage is not.
-	cmd.Stdout, cmd.Stderr = out, out
+	//
+	// The same output is teed into the run log, every line prefixed with
+	// the stage name, so the run log reads as the whole run in order.
+	var sink io.Writer = out
+	if ar.log != nil {
+		tee := newLinePrefixer(ar.log, "["+result.Name+"] ")
+		defer tee.Flush()
+		sink = io.MultiWriter(out, tee)
+	}
+	cmd.Stdout, cmd.Stderr = sink, sink
 
 	if err := cmd.Start(); err != nil {
 		result.Status = runhistory.StatusFailed
@@ -59,6 +74,7 @@ func (e *Engine) execStage(ctx context.Context, se stageExec, cfg workflow.Confi
 		return
 	}
 	result.PID = cmd.Process.Pid
+	ar.logf("stage %s started (pid %d): %s", result.Name, result.PID, result.Command)
 	// Publish the stage as soon as it has a PID. The journal only holds
 	// finished runs, so LiveRuns is the only place an in-flight stage is
 	// visible — and a run whose current stage shows PID 0 is useless to

@@ -20,7 +20,6 @@
 | --- | --- | --- | --- |
 | 工作流 | Workflow | 一組`依序`執行的階段；前一段成功才跑下一段 | `ecosystem.config.js` 的 `workflows:` |
 | 階段 | Stage | workflow 的一步；`script` / `task` / `workflow` 三選一 | `workflow/config.go` |
-| 分類 | Category | workflow 的分組標籤，等同 app 的 `namespace` | `Config.Category` |
 | 執行 | Run | 一次 workflow 執行；以 `20260828T030012-a1b2c3` 形式的 run ID 標識 | `runhistory/runid.go` |
 | 觸發來源 | Trigger | 這次執行為何開始：`manual` / `cron` / `webhook` / `nested` / `watch` / `autorestart` / `resurrect` / `restart` / `cron_restart` | `runhistory/record.go` |
 | 單飛 | Single Flight | 同一個 workflow 同時只允許一次 run；`環防護的真正防線` | `wfengine.ErrRunInProgress` |

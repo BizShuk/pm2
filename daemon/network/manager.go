@@ -70,13 +70,17 @@ type Manager interface {
 	// keys registered plus non-fatal warnings (a stage referencing a
 	// workflow not registered yet, a cron expression the scheduler
 	// rejected). A declared cycle is an error and rejects the batch.
-	RegisterWorkflows(cfgs []workflow.Config) ([]string, []string, error)
+	// applyPaused takes each config's Paused as sent instead of keeping
+	// the registered workflow's (apply --follow-optional).
+	RegisterWorkflows(cfgs []workflow.Config, applyPaused bool) ([]string, []string, error)
 
 	// CmdWorkflowList — declared workflows plus their latest outcome
 	ListWorkflows() []workflow.Status
 
 	// CmdWorkflowRun — trigger one run. wait blocks until terminal.
-	RunWorkflow(ref, trigger string, wait bool) (workflow.Run, error)
+	// chain is WorkflowReq.Chain on every run-starting verb: the
+	// ancestry of the stage that asked, refused when it would loop.
+	RunWorkflow(ref, trigger string, wait bool, chain []string) (workflow.Run, error)
 
 	// CmdWorkflowDelete — unregister and disarm. Does not cancel a run
 	// in flight (that is CmdWorkflowStop) and does not touch history.
@@ -84,6 +88,26 @@ type Manager interface {
 
 	// CmdWorkflowStop — cancel one run in flight by ID
 	StopWorkflowRun(runID string) error
+
+	// CmdWorkflowRestart — stop the run in flight, if any, and run the
+	// whole workflow again.
+	RestartWorkflow(ref string, wait bool, chain []string) (workflow.Run, error)
+
+	// CmdWorkflowRetry — run again only the stages the previous run did
+	// not finish successfully.
+	RetryWorkflow(ref string, wait bool, chain []string) (workflow.Run, error)
+
+	// CmdWorkflowPause / CmdWorkflowResume — disarm / re-arm the cron
+	// schedule; pause also stops the run in flight.
+	PauseWorkflow(ref string) error
+	ResumeWorkflow(ref string) error
+
+	// The stage layer of the same three verbs (WorkflowReq.Stage set):
+	// restart re-runs the stage and its downstream; pause/resume keep
+	// the stage from starting in future runs.
+	RestartStage(ref, stage string, wait bool, chain []string) (workflow.Run, error)
+	PauseStage(ref, stage string) error
+	ResumeStage(ref, stage string) error
 }
 
 // LogStream is the streaming log subscription contract consumed by

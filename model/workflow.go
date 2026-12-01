@@ -15,6 +15,22 @@ type WorkflowReq struct {
 	Ref     string            `json:"ref,omitempty"`
 	RunID   string            `json:"run_id,omitempty"`
 	Wait    bool              `json:"wait,omitempty"`
+
+	// Stage selects the stage layer: restart, pause, and resume act on
+	// this stage of Ref instead of on the whole workflow.
+	Stage string `json:"stage,omitempty"`
+
+	// Chain is the ancestry a stage process inherited through
+	// workflow.ChainEnv, sent on every run-starting command so a stage
+	// re-triggering a workflow it descends from is refused as a cycle.
+	// Empty outside a stage. Unlike a trigger it cannot be abused: it
+	// can only make the daemon refuse.
+	Chain []string `json:"chain,omitempty"`
+
+	// ApplyPaused makes register take each config's Paused as sent — the
+	// optional policy of `pm2 apply --follow-optional` — instead of
+	// keeping the paused state of a workflow already registered.
+	ApplyPaused bool `json:"apply_paused,omitempty"`
 }
 
 // Trigger is always "manual" for a request that arrived over the socket.
@@ -33,5 +49,8 @@ func (r *WorkflowReq) Trigger() string { return runhistory.TriggerManual }
 // the whole batch.
 type RegisterResult struct {
 	Registered []string `json:"registered"`
-	Warnings   []string `json:"warnings,omitempty"`
+	// Paused lists the registered workflows that are paused after the
+	// call: new optional ones, and existing ones that stay paused.
+	Paused   []string `json:"paused,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 }

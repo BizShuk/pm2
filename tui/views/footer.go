@@ -10,15 +10,14 @@ import (
 	"github.com/bizshuk/pm2/tui/theme"
 )
 
-// RenderFooter renders the bottom key-binding legend for the active
-// tab. The workflow tab lists a different set because it has a
-// different one: its rows have no process to restart, pause, or delete,
-// and advertising keys that do nothing is worse than offering fewer.
+// RenderFooter renders the bottom key-binding legend for the selected
+// row. A workflow row lists its own set: Enter opens its stages instead
+// of the log-only view, and retry exists only there.
 func RenderFooter(ctx ViewContext) string {
 	w := ctx.Width
 	keys := [][2]string{
 		{"↑↓ / jk", "navigate"},
-		{"←/→", "tab"},
+		{"←/→", "namespace"},
 		{"r", "restart"},
 		{"p", "pause/resume"},
 		{"d", "delete"},
@@ -26,11 +25,26 @@ func RenderFooter(ctx ViewContext) string {
 		{"⏎/esc", "logs only"},
 		{"q", "quit"},
 	}
-	if ctx.WfScope {
+	_, onWorkflow := ctx.SelectedWorkflow()
+	if onWorkflow {
 		keys = [][2]string{
 			{"↑↓ / jk", "navigate"},
-			{"←/→", "tab"},
-			{"run", "pm2 workflow run <name>"},
+			{"←/→", "namespace"},
+			{"⏎", "stages"},
+			{"r", "restart"},
+			{"t", "retry failed"},
+			{"p", "pause/resume"},
+			{"d", "delete"},
+			{"q", "quit"},
+		}
+	}
+	if onWorkflow && ctx.StageFocus {
+		keys = [][2]string{
+			{"↑↓ / jk", "stage"},
+			{"esc", "workflow"},
+			{"r", "restart stage + downstream"},
+			{"t", "retry failed"},
+			{"p", "pause/resume stage"},
 			{"q", "quit"},
 		}
 	}

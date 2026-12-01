@@ -101,7 +101,7 @@ const workflowFixtureJS = `module.exports = {
     workflows: [
         {
             name: "nightly",
-            category: "ci",
+            namespace: "ci",
             cron: "0 2 * * *",
             timeout: "30m",
             env: { CI: "1" },
@@ -113,7 +113,7 @@ const workflowFixtureJS = `module.exports = {
         },
         {
             name: "deploy",
-            category: "ci",
+            namespace: "ci",
             stages: [{ name: "push", script: "./scripts/push.sh" }]
         }
     ]
@@ -126,7 +126,7 @@ const workflowFixtureJSON = `{
     "workflows": [
         {
             "name": "nightly",
-            "category": "ci",
+            "namespace": "ci",
             "cron": "0 2 * * *",
             "timeout": "30m",
             "env": { "CI": "1" },
@@ -138,7 +138,7 @@ const workflowFixtureJSON = `{
         },
         {
             "name": "deploy",
-            "category": "ci",
+            "namespace": "ci",
             "stages": [{ "name": "push", "script": "./scripts/push.sh" }]
         }
     ]
@@ -235,8 +235,8 @@ func TestCyclicWorkflowFailsAtLoad(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFixture(t, dir, "ecosystem.config.js", `module.exports = {
         workflows: [
-            { name: "a", category: "ci", stages: [{ name: "s", workflow: "ci:b" }] },
-            { name: "b", category: "ci", stages: [{ name: "s", workflow: "ci:a" }] }
+            { name: "a", namespace: "ci", stages: [{ name: "s", workflow: "ci:b" }] },
+            { name: "b", namespace: "ci", stages: [{ name: "s", workflow: "ci:a" }] }
         ]
     };`)
 

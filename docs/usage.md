@@ -170,7 +170,7 @@ module.exports = {
     workflows: [
         {
             name: "nightly",       // required — no filename to derive one from
-            category: "ci",        // grouping label; default "default"
+            namespace: "ci",        // grouping label; default "default"
             cron: "0 2 * * *",     // optional schedule for the whole workflow
             timeout: "30m",        // default ceiling for each stage
             cwd: "./repo",         // default working directory
@@ -183,7 +183,7 @@ module.exports = {
         },
         {
             name: "deploy",
-            category: "ci",
+            namespace: "ci",
             stages: [{ name: "push", script: "./scripts/push.sh" }]
         }
     ]
@@ -204,15 +204,18 @@ the stage starts a second process — declare it `optional: true` if it should
 only ever run inside a workflow.
 
 A `workflow:` stage runs the child inline and waits; the child's outcome is the
-stage's outcome. Loops are refused three ways, and the third is the one that
-matters:
+stage's outcome. Loops are refused four ways:
 
 1. A cycle among declared `workflow:` stages fails `pm2 apply`, naming the path.
 2. A nested call to a workflow already on the chain fails that stage. Nesting
    is capped at 8.
-3. **A workflow can only have one run in flight.** A stage script that calls
-   `pm2 workflow run` or the webhook arrives as a brand-new request the first
-   two guards cannot see; this one stops it.
+3. **A stage's shell inherits the chain.** Every stage process gets
+   `PM2_WORKFLOW_CHAIN`, and `pm2 workflow run` / `restart` / `retry` send it
+   back, so a script re-triggering a workflow it descends from is refused
+   (`workflow cycle: lab:ping -> lab:pong -> lab:ping`) — even fire-and-forget,
+   after the ancestor has already finished.
+4. **A workflow can only have one run in flight.** The webhook carries no
+   chain; this is what bounds a loop through it.
 
 A cron fire that lands on a running workflow is recorded `skipped` and dropped,
 so the workflow runs late rather than being truncated. An explicit trigger gets
@@ -440,21 +443,22 @@ pm2 workflow run ci:nightly --wait    # block, print every stage, exit non-zero 
 pm2 workflow runs --limit 20          # history across all workflows
 pm2 workflow runs ci:nightly          # history for one
 pm2 workflow show <run-id>            # one run and its stages
-pm2 workflow show <run-id> --logs     # ... plus each stage's captured output
+pm2 workflow show <run-id> --logs     # ... plus the run log (every stage, in order)
 ```
 
 `runs` and `show` read the run journal on disk and never open the socket, so
 they work with the daemon down and still find the history of a workflow you
 deleted. Only `run` may auto-start a daemon.
 
-`<ref>` is `category:name`, or a bare `name` when unambiguous. `pm2 workflow`
+`<ref>` is `namespace:name`, or a bare `name` when unambiguous. `pm2 workflow`
 has no short alias.
 
 A stage runs **exactly once**; success is exit code 0 and nothing else.
 `max_restarts`, `cron_restart`, `watch` and `instances` do not apply to a
 stage, and a stage never enters the process registry — so it does not appear
 in `pm2 list`, and `pm2 logs <name>` cannot follow it. Use
-`pm2 workflow show --logs`, or `tail -f` the path it prints.
+`pm2 monitor` (the workflow's row tails the run log), `pm2 workflow show --logs`,
+or `tail -f` the path it prints.
 
 ### `pm2 web`
 

@@ -81,6 +81,53 @@ func CheckAcyclic(defs map[string]Config) error {
 	return nil
 }
 
+// checkStageGraph reports the first dependency cycle among one
+// workflow's stages. A cycle there is a run that can never start any of
+// its stages, which would otherwise surface only as a run that finishes
+// instantly with everything pending. Call it after every dependency
+// name has been checked to exist.
+func checkStageGraph(c Config) error {
+	const (
+		white = 0
+		grey  = 1
+		black = 2
+	)
+	index := make(map[string]int, len(c.Stages))
+	for i, st := range c.Stages {
+		index[st.Name] = i
+	}
+	colour := make([]int, len(c.Stages))
+
+	var stack []string
+	var visit func(i int) error
+	visit = func(i int) error {
+		colour[i] = grey
+		stack = append(stack, c.Stages[i].Name)
+		defer func() { stack = stack[:len(stack)-1] }()
+		for _, dep := range c.Dependencies(i) {
+			j := index[dep]
+			switch colour[j] {
+			case grey:
+				return fmt.Errorf("workflow %q: stage dependency cycle: %s", c.Key(), renderCycle(stack, dep))
+			case white:
+				if err := visit(j); err != nil {
+					return err
+				}
+			}
+		}
+		colour[i] = black
+		return nil
+	}
+	for i := range c.Stages {
+		if colour[i] == white {
+			if err := visit(i); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // renderCycle unwinds the current path back to the repeated node so the
 // error names the loop itself rather than every workflow visited to
 // reach it: "ci:a -> ci:b -> ci:a".
@@ -115,24 +162,24 @@ func DanglingRefs(defs map[string]Config) []Ref {
 }
 
 // Resolve turns a reference into a definition key. A qualified
-// "category:name" must match exactly; a bare name matches the default
-// category first, then a unique name across all categories. An
+// "namespace:name" must match exactly; a bare name matches the default
+// namespace first, then a unique name across all namespaces. An
 // ambiguous bare name resolves to nothing rather than to an arbitrary
 // pick — silently choosing one would be a coin flip the caller cannot
 // see.
 func Resolve(defs map[string]Config, ref string) (string, bool) { return resolve(defs, ref) }
 
 func resolve(defs map[string]Config, ref string) (string, bool) {
-	if category, name := ParseKey(ref); category != "" {
-		key := category + ":" + name
+	if namespace, name := ParseKey(ref); namespace != "" {
+		key := namespace + ":" + name
 		if _, ok := defs[key]; ok {
 			return key, true
 		}
 		return "", false
 	}
 
-	if _, ok := defs[DefaultCategory+":"+ref]; ok {
-		return DefaultCategory + ":" + ref, true
+	if _, ok := defs[DefaultNamespace+":"+ref]; ok {
+		return DefaultNamespace + ":" + ref, true
 	}
 
 	var match string

@@ -16,7 +16,7 @@ var glyphsInUse = []string{
 	"│", "├", "┤", "┬", "┴", "┼", "┌", "┐", "└", "┘", "─", // table borders
 	"↑", "↓", "→", "←", "‹", "›", "·", "…", "↺", // chrome and cropping
 	"⇣", "⇡", "⇅", "█", "░", // dashboard host panel
-	"—", "▸", "▾", "🔶", // detail dashes, tree, current-file marker
+	"—", "▸", "▾", "🔶", "◆", // detail dashes, tree, current-file marker, workflow row
 	"中", "資", "料", // wide characters must stay wide
 }
 

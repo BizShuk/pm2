@@ -18,7 +18,7 @@ import (
 // workflow that produced it. This is the same split `pm2 logs` and
 // `pm2 logs monitor` already draw.
 var RunsCmd = &cobra.Command{
-	Use:   "runs [category:name|name]",
+	Use:   "runs [namespace:name|name]",
 	Short: "List past workflow runs (reads the journal; no daemon needed)",
 	Args:  cobra.MaximumNArgs(1),
 	RunE:  runRuns,

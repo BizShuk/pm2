@@ -124,7 +124,7 @@ func NewProcessManager(homeDir string) *ProcessManager {
 	// TaskLookup, so it is constructed with pm rather than holding a
 	// registry reference of its own.
 	pm.workflows = wfengine.New(homeDir, pm, history)
-	pm.workflows.SetOnFinish(pm.notifyWorkflowFailure)
+	pm.workflows.SetOnStageFailure(pm.notifyStageFailure)
 	return pm
 }
 

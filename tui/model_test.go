@@ -246,6 +246,7 @@ func TestDetailTuiStability(t *testing.T) {
 	}
 	m.selected = 0
 	m.logs = []string{"old log 1", "old log 2"}
+	m.logPath = "/path/to/proc1.log" // what reloadLogs records for the selection
 
 	// 1. Verify that logsMsg for a different path is ignored
 	ignoredMsg := logsMsg{
@@ -281,7 +282,7 @@ func TestDetailTuiStability(t *testing.T) {
 	}
 
 	// 4. Verify buildLogs shows loading... when logs is nil
-	logsOutputNil := views.RenderLogs("proc-2", nil, 40, 5)
+	logsOutputNil := views.RenderLogs("proc-2", nil, "(no log entries)", 40, 5)
 	if !strings.Contains(logsOutputNil, "loading...") {
 		t.Errorf("Expected log output to contain 'loading...', but got: %q", logsOutputNil)
 	}
@@ -296,7 +297,7 @@ func TestDetailTuiStability(t *testing.T) {
 	if newModel4.logs == nil || len(newModel4.logs) != 0 {
 		t.Errorf("Expected logs to be empty slice, got: %v", newModel4.logs)
 	}
-	logsOutputEmpty := views.RenderLogs("proc-2", []string{}, 40, 5)
+	logsOutputEmpty := views.RenderLogs("proc-2", []string{}, "(no log entries)", 40, 5)
 	if !strings.Contains(logsOutputEmpty, "(no log entries)") {
 		t.Errorf("Expected log output to contain '(no log entries)', but got: %q", logsOutputEmpty)
 	}
@@ -403,9 +404,7 @@ func TestRecomputeNamespaces(t *testing.T) {
 	}
 	m.recomputeNamespaces()
 
-	// The trailing "Workflows" chip is part of the strip: it is a tab,
-	// not a namespace, and it is always last.
-	want := []string{"All", "default", "dev", "prod", "staging", workflowTab}
+	want := []string{"All", "default", "dev", "prod", "staging"}
 	if len(m.namespaces) != len(want) {
 		t.Fatalf("namespaces = %v, want %v", m.namespaces, want)
 	}
@@ -477,9 +476,9 @@ func TestCycleNamespaceWraps(t *testing.T) {
 		{AppConfig: process.AppConfig{Name: "a", Namespace: "prod"}, ID: 1},
 		{AppConfig: process.AppConfig{Name: "b", Namespace: "dev"}, ID: 2},
 	}
-	m.recomputeNamespaces() // ["All", "dev", "prod", "Workflows"]
-	if len(m.namespaces) != 4 {
-		t.Fatalf("setup: namespaces = %v, want 4 entries", m.namespaces)
+	m.recomputeNamespaces() // ["All", "dev", "prod"]
+	if len(m.namespaces) != 3 {
+		t.Fatalf("setup: namespaces = %v, want 3 entries", m.namespaces)
 	}
 
 	m.cycleNamespace(+1)
@@ -489,10 +488,6 @@ func TestCycleNamespaceWraps(t *testing.T) {
 	m.cycleNamespace(+1)
 	if m.nsCursor != 2 || m.namespaces[m.nsCursor] != "prod" {
 		t.Errorf("right 2: cursor=%d (%q), want 2 (prod)", m.nsCursor, m.namespaces[m.nsCursor])
-	}
-	m.cycleNamespace(+1)
-	if m.nsCursor != 3 || m.namespaces[m.nsCursor] != workflowTab {
-		t.Errorf("right 3: cursor=%d (%q), want 3 (%s)", m.nsCursor, m.namespaces[m.nsCursor], workflowTab)
 	}
 	m.cycleNamespace(+1)
 	if m.nsCursor != 0 {

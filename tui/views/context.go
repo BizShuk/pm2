@@ -28,18 +28,41 @@ type ViewContext struct {
 	Height     int                   // total terminal height
 	Selected   int                   // index of the highlighted row
 	Procs      []process.ProcessInfo // current process snapshot (already filtered by namespace)
-	Namespaces []string              // ["All"] + namespaces + the trailing workflow tab
+	Namespaces []string              // ["All"] + namespaces of processes and workflows
 	NsCursor   int                   // index into Namespaces for the active chip
-	Workflows  []workflow.Status     // declared workflows + their latest run
-	WfSelected int                   // index of the highlighted workflow row
-	WfScope    bool                  // the workflow tab is active; Procs is empty by design
-	Logs       []string              // tail of the selected process's log
-	Updated    time.Time             // last successful refresh
-	HostCPU    float64               // host CPU % (latest sample)
-	HostMem    float64               // host memory % (latest sample)
-	SortBy     string                // active sort label for the footer
-	Err        error                 // last refresh / RPC error
-	Notice     string                // transient action failure notice
-	Detail     bool                  // two-pane (true) vs wide-table (false)
-	LogFocus   bool                  // hide detail block; show only log tail at full height
+	// Workflows are the namespace's workflows, listed after Procs:
+	// Selected indexes Procs ++ Workflows, so a Selected of len(Procs)
+	// or more is a workflow row.
+	Workflows []workflow.Status
+	// StageFocus is a workflow row's second layer: the keys act on the
+	// stage at StageSelected, and the log tail is that stage's.
+	StageFocus    bool
+	StageSelected int
+	Logs          []string  // tail of LogPath
+	LogPath       string    // the file Logs belong to; "" when there is none
+	Updated       time.Time // last successful refresh
+	HostCPU       float64   // host CPU % (latest sample)
+	HostMem       float64   // host memory % (latest sample)
+	SortBy        string    // active sort label for the footer
+	Err           error     // last refresh / RPC error
+	Notice        string    // transient action failure notice
+	Detail        bool      // two-pane (true) vs wide-table (false)
+	LogFocus      bool      // hide detail block; show only log tail at full height
+}
+
+// SelectedProc returns the process row under the cursor, if it is one.
+func (ctx ViewContext) SelectedProc() (process.ProcessInfo, bool) {
+	if ctx.Selected >= 0 && ctx.Selected < len(ctx.Procs) {
+		return ctx.Procs[ctx.Selected], true
+	}
+	return process.ProcessInfo{}, false
+}
+
+// SelectedWorkflow returns the workflow row under the cursor, if it is one.
+func (ctx ViewContext) SelectedWorkflow() (workflow.Status, bool) {
+	i := ctx.Selected - len(ctx.Procs)
+	if i >= 0 && i < len(ctx.Workflows) {
+		return ctx.Workflows[i], true
+	}
+	return workflow.Status{}, false
 }

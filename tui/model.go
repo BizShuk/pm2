@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"sort"
 	"time"
 
@@ -15,17 +16,6 @@ import (
 const (
 	refreshDur = 2 * time.Second
 	maxLogTail = 14
-
-	// workflowTab is the trailing chip of the tab strip. A workflow is
-	// a task too — a composition of them — but one that runs only when
-	// triggered or scheduled, so it has no PID, no uptime, and no log
-	// tail to sit beside a process row. It gets its own tab rather than
-	// rows in a table whose every column would read "—".
-	//
-	// Scope is decided by cursor position (the last chip), never by
-	// this label, so a task namespace that happens to be called
-	// "Workflows" stays an ordinary namespace.
-	workflowTab = "Workflows"
 )
 
 type SortField string
@@ -64,24 +54,37 @@ type actionMsg struct {
 
 // ─── model ───────────────────────────────────────────────────────────────────
 
+// Model is the `pm2 monitor` controller.
+//
+// A workflow is a larger task, so it is listed with the tasks: the rows
+// of a namespace are its processes followed by its workflows, and one
+// cursor (selected) walks both. A workflow row swaps the right pane for
+// its own detail — the stages and their state — above the same log
+// tail a task has.
 type Model struct {
-	socket     string
-	procs      []process.ProcessInfo
-	allProcs   []process.ProcessInfo // unfiltered list — drives the namespace strip
-	workflows  []workflow.Status     // declared workflows + their latest run
-	namespaces []string              // ["All"] + namespaces + the trailing workflow tab
-	nsCursor   int                   // index into namespaces; 0 == All, last == workflows
-	selected   int
-	wfSelected int // index into workflows; kept apart from selected
-	logs       []string
-	width      int
-	height     int
-	err        error
-	updated    time.Time
-	Detail     bool
-	logFocus   bool
-	hostCPU    float64
-	hostMem    float64
+	socket       string
+	procs        []process.ProcessInfo // processes of the current namespace
+	allProcs     []process.ProcessInfo // unfiltered list — drives the namespace strip
+	flows        []workflow.Status     // workflows of the current namespace, listed after procs
+	allWorkflows []workflow.Status     // unfiltered list — drives the namespace strip too
+	namespaces   []string              // ["All"] + namespaces of processes and workflows
+	nsCursor     int                   // index into namespaces; 0 == All
+	selected     int                   // index into procs ++ flows
+	// stageFocus is a workflow row's second layer: the cursor walks the
+	// stages, r / p act on the stage at stageSelected, and the log tail
+	// is that stage's instead of the run's.
+	stageFocus    bool
+	stageSelected int
+	logs          []string
+	logPath       string // the file logs belong to; "" when there is none
+	width         int
+	height        int
+	err           error
+	updated       time.Time
+	Detail        bool
+	logFocus      bool
+	hostCPU       float64
+	hostMem       float64
 	// hostMetrics is the shared system collector. Monitor uses only its
 	// CPU and memory percentages; `pm2 dashboard` reads the rest of the
 	// same sample. Host measurement has one owner (sysmon) so the two
@@ -134,13 +137,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applyRefresh(msg)
 
 	case logsMsg:
-		if len(m.procs) > 0 && m.selected >= 0 && m.selected < len(m.procs) {
-			if m.procs[m.selected].LogFile == msg.path {
-				if msg.lines == nil {
-					m.logs = []string{}
-				} else {
-					m.logs = msg.lines
-				}
+		// A tail that arrives after the cursor moved on belongs to a row
+		// nobody is looking at any more.
+		if msg.path == m.logPath {
+			if msg.lines == nil {
+				m.logs = []string{}
+			} else {
+				m.logs = msg.lines
 			}
 		}
 
@@ -169,129 +172,201 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // applyRefresh folds a refreshMsg into the model: it records any daemon
-// error, replaces the process list while preserving the selected row,
-// and (in detail mode) re-reads the selected process's log tail. Shared
-// by the periodic refreshMsg and the post-action actionMsg.
+// error, replaces the process and workflow lists while keeping the
+// cursor on the same subject, and re-reads the log tail it shows.
+// Shared by the periodic refreshMsg and the post-action actionMsg.
 func (m Model) applyRefresh(msg refreshMsg) (tea.Model, tea.Cmd) {
 	m.err = msg.err
-	if msg.err == nil {
-		selectedID := -1
-		if m.selected >= 0 && m.selected < len(m.procs) {
-			selectedID = m.procs[m.selected].ID
-		}
-		m.allProcs = msg.procs
-		m.workflows = msg.workflows
-		m.wfSelected = max(0, min(m.wfSelected, len(m.workflows)-1))
-		m.recomputeNamespaces()
-		m.applyNamespaceFilter()
-		m.sortProcs(selectedID)
-		m.updated = time.Now()
-		// The task selection is left alone while the workflow tab is
-		// open: Procs is empty there by design, and clamping against
-		// it would quietly reset the row the user goes back to.
-		if !m.inWorkflowScope() && m.selected >= len(m.procs) {
-			m.selected = max(0, len(m.procs)-1)
-		}
-		if len(m.procs) > 0 && m.Detail && !m.inWorkflowScope() {
-			return m, readLogs(m.procs[m.selected].LogFile)
-		}
+	if msg.err != nil {
+		return m, nil
+	}
+	subject := m.selectedSubject()
+	m.allProcs = msg.procs
+	m.allWorkflows = msg.workflows
+	m.recomputeNamespaces()
+	m.applyNamespaceFilter()
+	m.sortProcs()
+	m.selectSubject(subject)
+	m.clampStage()
+	m.updated = time.Now()
+	if m.Detail {
+		return m, m.reloadLogs()
 	}
 	return m, nil
 }
 
+// rowCount is the length of the left list: processes, then workflows.
+func (m Model) rowCount() int { return len(m.procs) + len(m.flows) }
+
+// selectedProc returns the process under the cursor, if it is on one.
+func (m Model) selectedProc() (process.ProcessInfo, bool) {
+	if m.selected >= 0 && m.selected < len(m.procs) {
+		return m.procs[m.selected], true
+	}
+	return process.ProcessInfo{}, false
+}
+
+// selectedFlow returns the workflow under the cursor, if it is on one.
+func (m Model) selectedFlow() (workflow.Status, bool) {
+	i := m.selected - len(m.procs)
+	if i >= 0 && i < len(m.flows) {
+		return m.flows[i], true
+	}
+	return workflow.Status{}, false
+}
+
+// selectedSubject names what the cursor is on, independent of its row
+// number: a refresh re-sorts the list, and the cursor must follow the
+// subject rather than the position.
+func (m Model) selectedSubject() string {
+	if p, ok := m.selectedProc(); ok {
+		return fmt.Sprintf("p:%d", p.ID)
+	}
+	if wf, ok := m.selectedFlow(); ok {
+		return "w:" + wf.Key()
+	}
+	return ""
+}
+
+// selectSubject moves the cursor back onto subject; a subject that is
+// gone leaves the cursor on the same row number, clamped. Leaving a
+// workflow also leaves its stage layer.
+func (m *Model) selectSubject(subject string) {
+	for i, p := range m.procs {
+		if subject == fmt.Sprintf("p:%d", p.ID) {
+			m.selected, m.stageFocus = i, false
+			return
+		}
+	}
+	for i, wf := range m.flows {
+		if subject == "w:"+wf.Key() {
+			m.selected = len(m.procs) + i
+			return
+		}
+	}
+	m.selected = max(0, min(m.selected, m.rowCount()-1))
+	m.stageFocus = false
+}
+
+// logTarget is the file whose tail the right pane shows: a process's
+// stdout log, a workflow's run log, or — in the stage layer — the
+// selected stage's log in that run. "" when there is none to show.
+func (m Model) logTarget() string {
+	if p, ok := m.selectedProc(); ok {
+		return p.LogFile
+	}
+	wf, ok := m.selectedFlow()
+	if !ok {
+		return ""
+	}
+	if m.stageFocus && m.stageSelected < len(wf.Stages) {
+		return wf.StageLogs[wf.Stages[m.stageSelected].Name]
+	}
+	return wf.LogFile
+}
+
+// reloadLogs points the log tail at the current target and reads it.
+// Switching to another file clears the old lines first, so a stale tail
+// never sits under a new title.
+func (m *Model) reloadLogs() tea.Cmd {
+	path := m.logTarget()
+	if path != m.logPath {
+		m.logs = nil
+	}
+	m.logPath = path
+	if path == "" {
+		m.logs = []string{}
+		return nil
+	}
+	return readLogs(path)
+}
+
 // recomputeNamespaces rebuilds the chip strip from the unfiltered
-// process list. The "All" chip is always prepended (index 0). If the
-// previously-selected namespace still exists after the rebuild, the
-// cursor stays on it; otherwise the cursor falls back to "All".
+// process and workflow lists. The "All" chip is always prepended
+// (index 0). If the previously-selected namespace still exists after
+// the rebuild, the cursor stays on it; otherwise the cursor falls back
+// to "All".
 //
-// Empty namespaces (processes with AppConfig.Namespace unset) are
-// normalised to "default" so the chip strip matches the daemon's
-// Normalize behaviour and tests don't end up with a blank chip.
+// Empty namespaces are normalised to "default" so the chip strip matches
+// the daemon's Normalize behaviour and tests don't end up with a blank
+// chip.
 func (m *Model) recomputeNamespaces() {
 	prev := ""
-	wasWorkflowScope := m.inWorkflowScope()
 	if m.nsCursor >= 0 && m.nsCursor < len(m.namespaces) {
 		prev = m.namespaces[m.nsCursor]
 	}
 	seen := make(map[string]struct{})
 	for _, p := range m.allProcs {
-		ns := p.Namespace
-		if ns == "" {
-			ns = process.DefaultNamespace
-		}
-		seen[ns] = struct{}{}
+		seen[namespaceOf(p.Namespace)] = struct{}{}
+	}
+	for _, wf := range m.allWorkflows {
+		seen[namespaceOf(wf.Namespace)] = struct{}{}
 	}
 	rest := make([]string, 0, len(seen))
 	for k := range seen {
 		rest = append(rest, k)
 	}
 	sort.Strings(rest)
-	m.namespaces = append(append([]string{"All"}, rest...), workflowTab)
+	m.namespaces = append([]string{"All"}, rest...)
 
-	if wasWorkflowScope {
-		m.nsCursor = len(m.namespaces) - 1
-		return
-	}
-	if prev == "" {
-		m.nsCursor = 0
-		return
-	}
-	for i, n := range m.namespaces[:len(m.namespaces)-1] {
+	m.nsCursor = 0
+	for i, n := range m.namespaces {
 		if n == prev {
 			m.nsCursor = i
 			return
 		}
 	}
-	m.nsCursor = 0
 }
 
-// inWorkflowScope reports whether the tab cursor sits on the trailing
-// workflow chip. It is the one predicate the whole feature branches on:
-// the process list, the detail pane, the footer hints, and every write
-// key read it.
-func (m Model) inWorkflowScope() bool {
-	return len(m.namespaces) > 0 && m.nsCursor == len(m.namespaces)-1
+func namespaceOf(ns string) string {
+	if ns == "" {
+		return process.DefaultNamespace
+	}
+	return ns
 }
 
-// applyNamespaceFilter rewrites m.procs as the subset of m.allProcs
-// matching the currently-selected namespace chip. With nsCursor == 0
-// ("All") the slice is a copy of the full list. The filtered list is
-// sorted via sortProcs to preserve the controller's existing ordering
-// guarantees, and m.selected is clamped so it stays in bounds.
+// clampStage keeps the stage cursor inside the selected workflow, and
+// leaves the stage layer when the cursor is not on a workflow with a
+// stage to stand on.
+func (m *Model) clampStage() {
+	n := 0
+	if wf, ok := m.selectedFlow(); ok {
+		n = len(wf.Stages)
+	}
+	if n == 0 {
+		m.stageFocus, m.stageSelected = false, 0
+		return
+	}
+	m.stageSelected = max(0, min(m.stageSelected, n-1))
+}
+
+// applyNamespaceFilter rewrites m.procs and m.flows as the subsets of
+// the unfiltered lists matching the selected namespace chip ("All"
+// keeps everything), and clamps the cursor to the new row count.
 func (m *Model) applyNamespaceFilter() {
 	if len(m.namespaces) == 0 {
-		m.procs = nil
+		m.procs, m.flows = nil, nil
 		return
 	}
 	if m.nsCursor < 0 || m.nsCursor >= len(m.namespaces) {
 		m.nsCursor = 0
 	}
-	// The workflow tab is not a filter over processes: it replaces the
-	// list entirely, so the process rows go away rather than being
-	// filtered to nothing.
-	if m.inWorkflowScope() {
-		m.procs = nil
-		return
-	}
-	if m.namespaces[m.nsCursor] == "All" {
-		m.procs = make([]process.ProcessInfo, len(m.allProcs))
-		copy(m.procs, m.allProcs)
-		m.selected = max(0, min(m.selected, len(m.procs)-1))
-		return
-	}
 	target := m.namespaces[m.nsCursor]
-	filtered := m.procs[:0]
+	// Fresh slices: sortProcs sorts m.procs in place, which must never
+	// reorder the unfiltered list underneath it.
+	m.procs = make([]process.ProcessInfo, 0, len(m.allProcs))
 	for _, p := range m.allProcs {
-		ns := p.Namespace
-		if ns == "" {
-			ns = process.DefaultNamespace
-		}
-		if ns == target {
-			filtered = append(filtered, p)
+		if target == "All" || namespaceOf(p.Namespace) == target {
+			m.procs = append(m.procs, p)
 		}
 	}
-	m.procs = filtered
-	m.selected = max(0, min(m.selected, len(m.procs)-1))
+	m.flows = make([]workflow.Status, 0, len(m.allWorkflows))
+	for _, wf := range m.allWorkflows {
+		if target == "All" || namespaceOf(wf.Namespace) == target {
+			m.flows = append(m.flows, wf)
+		}
+	}
+	m.selected = max(0, min(m.selected, m.rowCount()-1))
 }
 
 // cycleNamespace moves the namespace cursor by delta (positive =
@@ -309,7 +384,9 @@ func (m *Model) cycleNamespace(delta int) {
 	}
 	m.applyNamespaceFilter()
 	m.sortProcs()
-	m.selected = max(0, min(m.selected, len(m.procs)-1))
+	m.selected = max(0, min(m.selected, m.rowCount()-1))
+	m.stageFocus = false
+	m.clampStage()
 }
 
 func (m *Model) sortProcs(prevSelectedID ...int) {
@@ -390,8 +467,8 @@ func (m *Model) cycleSort() {
 	}
 }
 
-// the actual rendering to the tui/views package. No presentation
-// logic lives here any more.
+// View delegates the actual rendering to the tui/views package. No
+// presentation logic lives here.
 func (m Model) View() string {
 	return views.RenderLayout(views.ViewContext{
 		Width:      m.width,
@@ -400,17 +477,19 @@ func (m Model) View() string {
 		Procs:      m.procs,
 		Namespaces: m.namespaces,
 		NsCursor:   m.nsCursor,
-		Workflows:  m.workflows,
-		WfSelected: m.wfSelected,
-		WfScope:    m.inWorkflowScope(),
-		Logs:       m.logs,
-		Updated:    m.updated,
-		HostCPU:    m.hostCPU,
-		HostMem:    m.hostMem,
-		SortBy:     string(m.SortBy),
-		Err:        m.err,
-		Notice:     m.notice,
-		Detail:     m.Detail,
-		LogFocus:   m.logFocus,
+		Workflows:  m.flows,
+
+		StageFocus:    m.stageFocus,
+		StageSelected: m.stageSelected,
+		Logs:          m.logs,
+		LogPath:       m.logPath,
+		Updated:       m.updated,
+		HostCPU:       m.hostCPU,
+		HostMem:       m.hostMem,
+		SortBy:        string(m.SortBy),
+		Err:           m.err,
+		Notice:        m.notice,
+		Detail:        m.Detail,
+		LogFocus:      m.logFocus,
 	})
 }

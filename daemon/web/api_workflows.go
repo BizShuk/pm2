@@ -52,11 +52,11 @@ func (s *Server) handleWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		if query.Name != "" && active.Workflow != query.Name {
 			continue
 		}
-		category, name, _ := strings.Cut(active.Workflow, ":")
+		namespace, name, _ := strings.Cut(active.Workflow, ":")
 		rows = append(rows, runRow{
 			WorkflowRecord: runhistory.WorkflowRecord{
 				RunID: active.RunID, Kind: runhistory.KindWorkflow,
-				Workflow: active.Workflow, Category: category, Name: name,
+				Workflow: active.Workflow, Namespace: namespace, Name: name,
 				Trigger: active.Trigger, StartedAt: active.StartedAt,
 			},
 			Running: true,

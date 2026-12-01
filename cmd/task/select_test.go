@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/bizshuk/pm2/process"
+	"github.com/bizshuk/pm2/workflow"
 )
 
 func fixtureApps() []process.AppConfig {
@@ -25,10 +26,7 @@ func names(apps []process.AppConfig) []string {
 }
 
 func TestSelectAppsDefaultsToRegisterOptionalAsPaused(t *testing.T) {
-	selected, paused, err := selectApps(fixtureApps(), false, nil, registeredTasks{})
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, paused := selectApps(fixtureApps(), false, nil, registeredTasks{})
 	if len(selected) != 3 {
 		t.Fatalf("selected = %q, want all apps registered", strings.Join(names(selected), ","))
 	}
@@ -44,10 +42,7 @@ func TestSelectAppsDefaultsToRegisterOptionalAsPaused(t *testing.T) {
 }
 
 func TestSelectAppsAllIncludesOptional(t *testing.T) {
-	selected, paused, err := selectApps(fixtureApps(), true, nil, registeredTasks{})
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, paused := selectApps(fixtureApps(), true, nil, registeredTasks{})
 	if len(selected) != 3 {
 		t.Errorf("selected = %v, want all 3", names(selected))
 	}
@@ -62,10 +57,7 @@ func TestSelectAppsAllIncludesOptional(t *testing.T) {
 }
 
 func TestSelectAppsWithOptsInByName(t *testing.T) {
-	selected, paused, err := selectApps(fixtureApps(), false, []string{"planner"}, registeredTasks{})
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, paused := selectApps(fixtureApps(), false, []string{"planner"}, registeredTasks{})
 	if len(selected) != 3 {
 		t.Fatalf("selected = %q, want all apps registered", strings.Join(names(selected), ","))
 	}
@@ -81,10 +73,7 @@ func TestSelectAppsWithOptsInByName(t *testing.T) {
 }
 
 func TestSelectAppsWithAcceptsNamespacedKey(t *testing.T) {
-	selected, paused, err := selectApps(fixtureApps(), false, []string{"infra:auditor"}, registeredTasks{})
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, paused := selectApps(fixtureApps(), false, []string{"infra:auditor"}, registeredTasks{})
 	if len(selected) != 3 {
 		t.Fatalf("selected = %q, want all apps registered", strings.Join(names(selected), ","))
 	}
@@ -99,10 +88,7 @@ func TestSelectAppsWithAcceptsNamespacedKey(t *testing.T) {
 // Naming a required app is redundant but must not be an error — it is
 // already selected, so --with is simply a no-op for it.
 func TestSelectAppsWithRequiredAppIsNoOp(t *testing.T) {
-	selected, paused, err := selectApps(fixtureApps(), false, []string{"daily-report"}, registeredTasks{})
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, paused := selectApps(fixtureApps(), false, []string{"daily-report"}, registeredTasks{})
 	if got := strings.Join(names(selected), ","); got != "daily-report,planner,auditor" {
 		t.Errorf("selected = %q, want all apps registered", got)
 	}
@@ -112,7 +98,8 @@ func TestSelectAppsWithRequiredAppIsNoOp(t *testing.T) {
 }
 
 func TestSelectAppsWithUnknownNameErrors(t *testing.T) {
-	_, _, err := selectApps(fixtureApps(), false, []string{"plannr"}, registeredTasks{})
+	appWith, wfWith := splitWith(fixtureApps(), nil, []string{"plannr"})
+	err := unknownWith([]string{"plannr"}, appWith, wfWith)
 	if err == nil {
 		t.Fatal("expected an error for an unknown --with name")
 	}
@@ -128,10 +115,7 @@ func TestSelectAppsNoOptionalIsUnchanged(t *testing.T) {
 		{Name: "api", Script: "./api.sh"},
 		{Name: "worker", Script: "./worker.sh"},
 	}
-	selected, paused, err := selectApps(apps, false, nil, registeredTasks{})
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, paused := selectApps(apps, false, nil, registeredTasks{})
 	if len(selected) != 2 || len(paused) != 0 {
 		t.Errorf("selected = %v, paused = %v", names(selected), names(paused))
 	}
@@ -231,10 +215,7 @@ func TestSelectAppsKeepsExistingPausedState(t *testing.T) {
 		"default:daily-report": process.StatusPaused, // required, user paused it
 		"default:planner":      process.StatusOnline, // optional, user resumed it
 	})
-	selected, paused, err := selectApps(fixtureApps(), false, nil, registered)
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, paused := selectApps(fixtureApps(), false, nil, registered)
 	if !selected[0].Paused {
 		t.Error("existing paused required app should stay paused")
 	}
@@ -257,10 +238,7 @@ func TestSelectAppsMatchesExistingByConfigFile(t *testing.T) {
 		Status:    process.StatusPaused,
 	}})
 	apps := []process.AppConfig{{Namespace: "new", Name: "daily-report", ConfigFile: "/eco.js"}}
-	selected, _, err := selectApps(apps, false, nil, registered)
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, _ := selectApps(apps, false, nil, registered)
 	if !selected[0].Paused {
 		t.Error("moved app should keep its paused state")
 	}
@@ -274,10 +252,7 @@ func TestSelectAppsExistingStateWinsOverActivationFlags(t *testing.T) {
 		"default:daily-report": process.StatusPaused,
 		"default:planner":      process.StatusPaused,
 	})
-	selected, _, err := selectApps(fixtureApps(), true, []string{"planner"}, registered)
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, _ := selectApps(fixtureApps(), true, []string{"planner"}, registered)
 	if !selected[0].Paused || !selected[1].Paused {
 		t.Error("existing paused apps should stay paused despite --all / --with")
 	}
@@ -290,10 +265,7 @@ func TestSelectAppsExistingStateWinsOverActivationFlags(t *testing.T) {
 // optional policy, so a paused required task starts and a running
 // optional one registers paused.
 func TestSelectAppsWithoutRegisteredFollowsOptional(t *testing.T) {
-	selected, _, err := selectApps(fixtureApps(), false, nil, registeredTasks{})
-	if err != nil {
-		t.Fatalf("selectApps: %v", err)
-	}
+	selected, _ := selectApps(fixtureApps(), false, nil, registeredTasks{})
 	if selected[0].Paused || !selected[1].Paused || !selected[2].Paused {
 		t.Errorf("want required active and optional paused, got %+v", selected)
 	}
@@ -322,5 +294,31 @@ func TestRegisteredPausedStateAcrossInstances(t *testing.T) {
 				t.Errorf("pausedState = (%v, %v), want (%v, %v)", paused, found, tt.wantPaused, tt.wantFound)
 			}
 		})
+	}
+}
+
+// TestOptionalWorkflowFollowsTheAppPolicy: optional means the same on a
+// workflow as on an app, and --with may name either.
+func TestOptionalWorkflowFollowsTheAppPolicy(t *testing.T) {
+	wfs := []workflow.Config{
+		{Namespace: "ci", Name: "nightly", Optional: true},
+		{Namespace: "ci", Name: "build"},
+		{Namespace: "ci", Name: "deploy", Optional: true},
+	}
+	appWith, wfWith := splitWith(fixtureApps(), wfs, []string{"ci:deploy", "planner"})
+	if err := unknownWith([]string{"ci:deploy", "planner"}, appWith, wfWith); err != nil {
+		t.Fatalf("unknownWith: %v", err)
+	}
+	if len(appWith) != 1 || len(wfWith) != 1 {
+		t.Fatalf("split: apps %v workflows %v", appWith, wfWith)
+	}
+
+	selectWorkflows(wfs, false, wfWith)
+	if !wfs[0].Paused || wfs[1].Paused || wfs[2].Paused {
+		t.Errorf("paused nightly/build/deploy = %v/%v/%v, want true/false/false", wfs[0].Paused, wfs[1].Paused, wfs[2].Paused)
+	}
+	selectWorkflows(wfs, true, nil)
+	if wfs[0].Paused {
+		t.Error("--all must start an optional workflow")
 	}
 }

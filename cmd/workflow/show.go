@@ -22,7 +22,7 @@ var ShowCmd = &cobra.Command{
 }
 
 func init() {
-	ShowCmd.Flags().Bool("logs", false, "Print each stage's captured output")
+	ShowCmd.Flags().Bool("logs", false, "Print the run log: every stage's output in order, with the run's events")
 }
 
 func runShow(cmd *cobra.Command, args []string) error {
@@ -43,14 +43,15 @@ func runShow(cmd *cobra.Command, args []string) error {
 	out := cmd.OutOrStdout()
 	renderRecord(out, rec)
 
-	if withLogs {
-		for _, st := range rec.Stages {
-			if st.Log == "" {
-				continue
-			}
-			fmt.Fprintf(out, "\n─── %s ───\n", st.Name)
-			printStageLog(out, store.StageLogPath(rec.Workflow, rec.RunID, st.Name))
-		}
+	if rec.Log != "" {
+		fmt.Fprintf(out, "\nlog: %s\n", store.RunLogPath(rec.Workflow, rec.RunID))
+	}
+	// The run log already holds every stage's output in the order it
+	// happened, each line prefixed with its stage, beside the run's own
+	// events — so it is the one file to print.
+	if withLogs && rec.Log != "" {
+		fmt.Fprintln(out)
+		printLog(out, store.RunLogPath(rec.Workflow, rec.RunID))
 	}
 	return nil
 }
@@ -61,6 +62,9 @@ func renderRecord(out io.Writer, rec runhistory.WorkflowRecord) {
 		rec.Trigger, statusLabel(rec.Status), humanMS(rec.DurationMS))
 	fmt.Fprintf(out, "started: %s    finished: %s\n",
 		rec.StartedAt.Format("2006-01-02 15:04:05"), rec.FinishedAt.Format("2006-01-02 15:04:05"))
+	if rec.BasedOn != "" {
+		fmt.Fprintf(out, "based on run %s (its successful stages were not re-run)\n", rec.BasedOn)
+	}
 	if rec.ParentRunID != "" {
 		fmt.Fprintf(out, "called by run %s (depth %d)\n", rec.ParentRunID, rec.Depth)
 	}
@@ -81,6 +85,9 @@ func renderRecord(out io.Writer, rec runhistory.WorkflowRecord) {
 		if st.Error != "" {
 			fmt.Fprintf(out, "\nstage %q: %s\n", st.Name, st.Error)
 		}
+		if st.CarriedFrom != "" {
+			fmt.Fprintf(out, "stage %q not re-run: succeeded in run %s — see: pm2 workflow show %s\n", st.Name, st.CarriedFrom, st.CarriedFrom)
+		}
 		if st.ChildRunID != "" {
 			fmt.Fprintf(out, "stage %q ran workflow %s — see: pm2 workflow show %s\n", st.Name, st.Ref, st.ChildRunID)
 		}
@@ -100,7 +107,7 @@ func exitLabel(st runhistory.StageRecord) string {
 	return fmt.Sprintf("%d", *st.ExitCode)
 }
 
-func printStageLog(out io.Writer, path string) {
+func printLog(out io.Writer, path string) {
 	f, err := os.Open(path)
 	if err != nil {
 		fmt.Fprintf(out, "(log unavailable: %v)\n", err)
