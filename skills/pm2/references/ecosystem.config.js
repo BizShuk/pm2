@@ -51,6 +51,16 @@
 //   cwd        string   Default working directory (default: this file's dir)
 //   timeout    string   Go duration, e.g. "30m" — per-stage ceiling
 //
+// Stage layout: exactly 3 lines per stage, every field written even
+// when empty or unused:
+//
+//   { name: "<stage>", script: "<cmd>", task: "", workflow: "",       // 1: what runs
+//     args: [], env: {}, cwd: "", timeout: "",                       // 2: how it runs
+//     depends_on: [], continue_on_error: [], paused: false },       // 3: when it runs
+//
+//   depends_on: [] = root; undefined = previous stage. args/env stay
+//   empty on a task / workflow stage. cwd "" inherits the workflow's.
+//
 // Each stage sets EXACTLY ONE of:
 //
 //   script  + args/env/cwd   an inline command
@@ -217,16 +227,23 @@ module.exports = {
             env: { CI: "1" },
             stages: [
                 // Inline command to fast-forward pull the latest code
-                { name: "pull", script: "./scripts/pull.sh", args: ["--ff-only"] },
+                { name: "pull", script: "./scripts/pull.sh", task: "", workflow: "",
+                  args: ["--ff-only"], env: {}, cwd: "", timeout: "",
+                  depends_on: [], continue_on_error: [], paused: false },
                 // Run registered task once without supervisor restart or schedule.
-                // No depends_on: waits for the previous stage ("pull").
-                { name: "test", task: "Disk Analysis - Daily" },
-                // depends_on: [] → root, runs alongside "pull".
-                { name: "lint", script: "make lint", depends_on: [] },
+                { name: "test", script: "", task: "Disk Analysis - Daily", workflow: "",
+                  args: [], env: {}, cwd: "", timeout: "",
+                  depends_on: ["pull"], continue_on_error: [], paused: false },
+                // Root, runs alongside "pull".
+                { name: "lint", script: "make lint", task: "", workflow: "",
+                  args: [], env: {}, cwd: "", timeout: "",
+                  depends_on: [], continue_on_error: [], paused: false },
                 // Join: run deployment workflow after "test" and "lint" ended.
                 // continue_on_error lives on the dependent: "ship" tolerates a
                 // failed "lint" but still needs "test" to succeed.
-                { name: "ship", workflow: "ci:deploy", depends_on: ["test", "lint"], continue_on_error: ["lint"] }
+                { name: "ship", script: "", task: "", workflow: "ci:deploy",
+                  args: [], env: {}, cwd: "", timeout: "",
+                  depends_on: ["test", "lint"], continue_on_error: ["lint"], paused: false }
             ]
         },
 
@@ -238,16 +255,20 @@ module.exports = {
         // That endpoint is unauthenticated and reachable from the
         // network by default.
         //
-        // Flow:  build ──> release   (no depends_on: declaration order)
+        // Flow:  build ──> release
         {
             name: "deploy",
             namespace: "ci",
             cwd: "/srv/app",
             stages: [
                 // Build application assets with a 10-minute timeout ceiling
-                { name: "build",  script: "./scripts/build.sh", timeout: "10m" },
+                { name: "build", script: "./scripts/build.sh", task: "", workflow: "",
+                  args: [], env: {}, cwd: "", timeout: "10m",
+                  depends_on: [], continue_on_error: [], paused: false },
                 // Deploy application release artifacts
-                { name: "release", script: "./scripts/release.sh" }
+                { name: "release", script: "./scripts/release.sh", task: "", workflow: "",
+                  args: [], env: {}, cwd: "", timeout: "",
+                  depends_on: ["build"], continue_on_error: [], paused: false }
             ]
         }
     ]
