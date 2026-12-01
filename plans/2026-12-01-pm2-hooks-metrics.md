@@ -318,9 +318,16 @@ Alertmanager 一則). 要避免時把其中一個的設定留空: `ALERTMANAGER_
 | 隔離 HOME 的 daemon + 本機假 OTLP / Alertmanager receiver, 跑一個 `exit 3` 的 cron task | shell hook 收到 `failed` (exit 3, log tail) 與 `end failure`; Alertmanager 收到 `PM2TaskFailed`; OTLP 收到全部 metric 名稱且帶 `host` |
 | dashboard 23 條 query 與 4 條 pm2 規則丟給線上 VM | 全部 `status=success` (目前無資料) |
 | `inf grafana push --dry-run` | `pm2-overview` → folder `pm2` |
+| §9: `dump.json` 設成唯讀後 pause / resume | 兩次 auto-save 失敗, export 出現 `pm2_daemon_persist_failures_total{target="dump"}` |
+| §9: metrics receiver 停掉期間觸發 20 次 run | 20 次 run 全進 journal, daemon 照常回應; 匯出失敗只記 1 行 log; receiver 恢復後下一輪 export 照常送達 |
+| §9: run 進行中 `pm2 daemon kill` | `end` 的 status 為 `cancelled`; 結束前送出最後一次 export (2 s 內, 早於 10 s 週期) |
 
-`未驗證`: VM 實際收到 OTLP 後的 series 名稱 (是否保留 `task_runs_total` 原名, histogram 是否轉成 `_bucket`),
-需在 §11.3 第 2 步之後查.
+`未驗證` (都需要部署或憑證, 留給 §11.3):
+
+- P5 / P6 完成條件: `/d/pm2-overview` 三個 row 有資料, Grafana 列出 `pm2` group 四條未暫停的規則.
+- VM 收到 OTLP 後的 series 名稱 (是否保留 `task_runs_total` 原名, histogram 是否轉成 `_bucket`).
+- §9 的 Slack 端到端 (`PM2TaskFailed` 出現在 #grafana, 成功後 resolved).
+- §9 的 `ServiceDown{host=...}` / `PM2TaskCrashLoop` / `PM2TaskErrored` 實際觸發.
 
 ### 11.3 待做 (部署)
 
