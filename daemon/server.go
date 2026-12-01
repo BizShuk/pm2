@@ -41,6 +41,12 @@ type Server struct {
 	// Slack configures task failure notifications sent to a Slack channel.
 	Slack SlackConfig
 
+	// MetricsURL is the OTLP HTTP metrics endpoint; empty disables the
+	// metrics push. AlertmanagerURL is Alertmanager's base URL; empty
+	// disables the task-failure alert.
+	MetricsURL      string
+	AlertmanagerURL string
+
 	web    webState
 	remote remoteState
 }
@@ -85,6 +91,7 @@ func (s *Server) Listen(socketPath string) error {
 	s.StartMetricsCollector()
 	s.pruneHistory()
 	s.startNotifier()
+	s.startHooks()
 	s.startWorkflows()
 	s.startRemote()
 	s.startWeb()
@@ -105,6 +112,7 @@ func (s *Server) startAutoResurrect() {
 	} else {
 		slog.Info("auto-resurrect completed successfully")
 	}
+	s.emitDaemonStart()
 }
 
 func (s *Server) startAutoSave() {

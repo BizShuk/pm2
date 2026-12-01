@@ -42,6 +42,19 @@ func (pm *ProcessManager) launchProcessWith(name string, req *model.AppStartReq,
 		version = getAppVersion(req.Script)
 	}
 
+	// The start event is emitted after the registry lock is released:
+	// this defer is registered first, so it runs after the Unlock below.
+	var (
+		started      bool
+		startedInfo  process.ProcessInfo
+		startedRunID string
+	)
+	defer func() {
+		if started {
+			pm.emitRunStart(startedInfo, startedRunID, trigger)
+		}
+	}()
+
 	pm.Lock()
 	defer pm.Unlock()
 
@@ -109,6 +122,7 @@ func (pm *ProcessManager) launchProcessWith(name string, req *model.AppStartReq,
 				CWD:         result.CWD,
 				BaseEnv:     req.BaseEnv,
 				Optional:    req.Optional,
+				Hooks:       req.Hooks,
 			},
 			ID:             id,
 			LogFile:        result.LogFile,
@@ -133,6 +147,9 @@ func (pm *ProcessManager) launchProcessWith(name string, req *model.AppStartReq,
 	}
 
 	if !isCronTask && !isPaused {
+		// A child is running: snapshot it for the deferred start event
+		// while the write lock still holds the entry still.
+		started, startedInfo, startedRunID = true, mp.Info, mp.runID
 		// Counted before the goroutine starts, released only after
 		// onProcessExit returns — the journal append lives inside that
 		// callback, and executor.Watch closes mp.done before calling it.
@@ -159,6 +176,7 @@ func (pm *ProcessManager) launchProcessWith(name string, req *model.AppStartReq,
 				cronStatus = "failed"
 				pm.recordLaunchFailure(ns, name, runhistory.TriggerCronRestart, restartErr)
 				pm.notifyLaunchFailure(ns, name, runhistory.TriggerCronRestart, restartErr)
+				pm.emitLaunchFailure(ns, name, runhistory.TriggerCronRestart, restartErr)
 			}
 			// Unlike a one-shot cron task, cron_restart reboots a
 			// long-lived process: "the child is still running" is its

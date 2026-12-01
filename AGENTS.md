@@ -48,6 +48,14 @@ Import direction (no cycles):
   `cmd/task` read it — under `daemon/` it would force `cmd` to
   import `daemon`
 - `workflow` -> `process` + stdlib; leaf domain package, like `sysmon`
+- `hook` -> stdlib only; the event bus both `daemon` and
+  `daemon/wfengine` emit on, and the `Commands` type `process` and
+  `workflow` carry — so it must import neither
+- `hook/metrics` -> `hook` + OTel SDK; `hook/alertmanager` -> `hook`;
+  `hook/shell` -> `hook`, `daemon/executor`. `daemon` imports all three
+  (`hooks_start.go`); none of them imports `daemon` — what they need from
+  it is an interface they declare (`metrics.Source`, `shell.Lookup`)
+- `process`, `workflow` -> `hook` (for `hook.Commands` only)
 - `config` -> `workflow`; `model` -> `workflow` (both acyclic)
 - `daemon/wfengine` -> `executor`, `logfile`, `workflow`, `runhistory`,
   `cron` — never `daemon`; it takes a `TaskKeys` interface
@@ -212,6 +220,11 @@ pm2/
 │   ├── logging.go            installLog/installLogOrWarn — routes the daemon's
 │   │                         own slog output to a rotating logfile.Writer on
 │   │                         <home>/logs/daemon.log
+│   ├── hooks.go              script-task lifecycle -> hook.Event (beside
+│   │                         history.go's journal call sites)
+│   ├── hooks_start.go        registers the configured built-in handlers
+│   ├── telemetry.go          RPC / persist-failure recorder, metrics.Source,
+│   │                         shell.Lookup
 │   ├── notify.go             Slack task failure notifications (host, task,
 │   │                         exit reason, last 10 stdout/stderr log lines)
 │   ├── helpers.go            getAppVersion() — version probe from package.json
@@ -326,6 +339,18 @@ pm2/
 │       └── publish.go        atomic, world-readable export write
 ├── cron/
 │   └── scheduler.go          Scheduler wraps robfig/cron; Register(name, expr, fn) / Remove(name)
+├── hook/                     the daemon's single event exit; stdlib only
+│   ├── phase.go              Phase + UserPhases (what `hooks:` may name)
+│   ├── event.go              Event — also the JSON a shell hook reads
+│   ├── commands.go           Commands (`hooks:` block) + Validate
+│   ├── bus.go                Bus: per-handler queue, non-blocking Emit,
+│   │                         Observer, bounded Close
+│   ├── hooktest/             Recorder handler for phase-order tests
+│   ├── metrics/              OTLP push: task_* (SRE names) + pm2_*;
+│   │                         gauges read a Source at export time
+│   ├── alertmanager/         failed -> PM2TaskFailed alert, success resolves
+│   └── shell/                runs `hooks:` commands; unsupervised, 30 s cap
+├── config/dashboard/pm2/overview.json   `pm2 · Overview` (inf grafana push)
 ├── plans/
 │   └── 2026-07-23-pm2-event-stream.md  Draft architecture for the read-only
 │                                       CloudEvents event/log subscription plane
@@ -881,6 +906,62 @@ must not be able to claim its start was a cron fire.
 Regression test: `TestCronOkMeansExitedZero`, which was impossible to
 write before `executor.ExitInfo` existed.
 
+### Hooks: one event exit
+
+Every lifecycle fact of a run becomes one `hook.Event` on one
+`hook.Bus`; metrics, the Alertmanager alert, and a user's `hooks:`
+commands are handlers on it. The call sites sit beside the run journal's
+(`daemon/hooks.go` next to `history.go`, `wfengine/hooks.go` next to the
+engine's `recordRun`): both describe the same facts, one for the disk,
+one for whoever listens.
+
+| Phase | Emitted from | Ordering |
+| --- | --- | --- |
+| `start` | `launchProcessWith` (a child spawned), `execute` / `checkRound` | after the registry lock is released (a defer registered before `Lock`) |
+| `success` / `failed` | `onProcessExit`, `emitStageEnd`, `emitRunEnd`, the launch-failure sites | always followed by `end` |
+| `end` | same | `cancelled` when the exit was a deliberate stop — not `failed` (`TestHookStopIsCancelledNotFailed`) |
+| `skipped` | `triggerCron`'s overlap guard, `cronFire` | no `end`: no run happened |
+| `restarting` / `errored` | `onProcessExit`, after `end` | |
+| `registered` / `paused` / `resumed` / `deleted` | the RPC methods, per task key | built-in handlers only |
+| `daemon_start` / `daemon_stop` | `startAutoResurrect`, `KillAll` | `daemon_stop` after `WaitForExits`, so cancelled runs' `end` is queued first |
+
+Boundaries:
+
+- **Emit never blocks a run.** Each handler has its own goroutine and a
+  256-event queue; a full queue drops and counts
+  `pm2_daemon_hooks_total{status="dropped"}`. Same contract as
+  `autoSave` and the journal: best-effort, logged, never returned.
+- **Handlers never call back into the registry.** What they need is an
+  interface the daemon implements (`MetricsSnapshot`, `HookTarget`),
+  read through `SnapshotOne` / `Snapshot` like any other reader.
+- **Each handler is optional.** `metrics_url` / `alertmanager_url` empty
+  leave that handler out; the shell handler is always registered and
+  does nothing for a task without `hooks:`. A pm2-owned key rather than
+  gosdk's `OTLP_METRIC_URL`: gosdk defaults that one to localhost, so a
+  Mac without VictoriaMetrics could never turn the push off.
+- **`task_*` is for runs.** A scheduled script task, a task with subtasks,
+  and its subtasks report `task_runs_total`; a long-running service
+  exiting is not a run and would put a task with no schedule on
+  `sre-task`. `cancelled` is outside the SRE status vocabulary and is not
+  counted. `task_last_success_timestamp_seconds` is seeded with the
+  daemon's start on `registered`, so a fresh deploy never pages as a
+  missed run while a task that never succeeds still does.
+- **Every series carries `service="pm2"` and `host`** as datapoint
+  attributes. The OTel resource `service.name` would land as
+  `service_name`, which no SRE rule reads; `host` keeps two machines'
+  daemons from masking each other in `by (service, host, task)`.
+- **A shell hook is never supervised.** `bash -c` in the task's cwd and
+  environment (the same trust as its `script`), event JSON on stdin,
+  process group killed at 30 s, output (last 4 KiB) to the daemon log —
+  never into the task's own `.err`, whose `logfile.Writer` owns rotation.
+  Only `hook.UserPhases` may be named: a hook on `deleted` or
+  `daemon_stop` would race the teardown that fired it. A subtask cannot
+  declare `hooks`; its events reach its task's.
+- **The Slack notifier is not a hook.** `notify.go` is unchanged and
+  independent; with Slack and Alertmanager both configured a failure
+  reaches Slack twice. Retiring it is an open decision
+  (`plans/2026-12-01-pm2-hooks-metrics.md` §10).
+
 ### The web plane: an admin console on the LAN, unauthenticated
 
 `daemon/web` binds `0.0.0.0:8502` by default and checks no credential.
@@ -948,9 +1029,9 @@ colours are hard-coded from `tui/theme/palette.go` and pinned by
 `TestUIPaletteMatchesTheme`, the same idea `tui/views/width_test.go`
 applies to two width engines that must agree.
 
-The bind host is configurable (`--web-host`, `APP_WEB_HOST`) so a machine
+The bind host is configurable (`--web-host`, `WEB_HOST`) so a machine
 can close it off without a code change; `--web-port 0` disables the
-server. The env prefix is `APP`, set by gosdk, and the keys must stay
+server. gosdk sets no env prefix (`web_host` reads `WEB_HOST`), and the keys must stay
 **flat** — gosdk's `AutomaticEnv` silently ignores a nested key, so
 `web.port` would read nothing at all. `cmd/daemon/start.go` is the only
 place in the tree that reads them.

@@ -16,6 +16,7 @@ import (
 	"github.com/bizshuk/gosdk/v2/notify"
 	"github.com/bizshuk/pm2/daemon/executor"
 	"github.com/bizshuk/pm2/daemon/remote"
+	"github.com/bizshuk/pm2/logfile"
 	"github.com/bizshuk/pm2/process"
 )
 
@@ -178,8 +179,8 @@ func (pm *ProcessManager) buildTaskFailureMessage(info process.ProcessInfo, trig
 		errFile = process.TaskErrPath(pm.homeDir, info.Name)
 	}
 
-	stdoutLines := readLogTailLines(logFile, failureLogTailLines)
-	stderrLines := readLogTailLines(errFile, failureLogTailLines)
+	stdoutLines := logfile.TailLines(logFile, failureLogTailLines)
+	stderrLines := logfile.TailLines(errFile, failureLogTailLines)
 
 	return formatTaskFailureMessage(
 		localHostname(),
@@ -206,8 +207,8 @@ func (pm *ProcessManager) notifyLaunchFailure(namespace, name, trigger string, c
 	}
 	var stdoutLines, stderrLines []string
 	if pm.homeDir != "" {
-		stdoutLines = readLogTailLines(process.TaskLogPath(pm.homeDir, name), failureLogTailLines)
-		stderrLines = readLogTailLines(process.TaskErrPath(pm.homeDir, name), failureLogTailLines)
+		stdoutLines = logfile.TailLines(process.TaskLogPath(pm.homeDir, name), failureLogTailLines)
+		stderrLines = logfile.TailLines(process.TaskErrPath(pm.homeDir, name), failureLogTailLines)
 	}
 	msg := formatTaskFailureMessage(localHostname(), taskKey, reason, trigger, stdoutLines, stderrLines)
 	pm.sendNotification(taskKey, msg)
@@ -273,61 +274,4 @@ func formatLogBlock(lines []string) string {
 		out = append(out, cleaned)
 	}
 	return strings.Join(out, "\n")
-}
-
-// readLogTailLines reads up to the last limit logical lines from path,
-// stripping logfile.Writer's trailing literal `\n` marker so lines render
-// cleanly in human-facing notifications.
-func readLogTailLines(path string, limit int) []string {
-	if path == "" || limit <= 0 {
-		return nil
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	stat, err := f.Stat()
-	if err != nil || stat.Size() == 0 {
-		return nil
-	}
-
-	offset := max(int64(0), stat.Size()-maxTailReadBytes)
-	if offset > 0 {
-		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return nil
-		}
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxTailReadBytes))
-	if err != nil || len(raw) == 0 {
-		return nil
-	}
-
-	if offset > 0 {
-		if idx := bytes.IndexByte(raw, '\n'); idx >= 0 {
-			raw = raw[idx+1:]
-		} else {
-			return nil
-		}
-	}
-
-	trimmed := strings.TrimRight(string(raw), "\r\n")
-	if trimmed == "" {
-		return nil
-	}
-	rawLines := strings.Split(trimmed, "\n")
-	lines := make([]string, 0, len(rawLines))
-	for _, line := range rawLines {
-		line = strings.TrimSuffix(line, "\r")
-		line = strings.TrimSuffix(line, `\n`)
-		if line == "" {
-			continue
-		}
-		lines = append(lines, line)
-	}
-	if len(lines) > limit {
-		lines = lines[len(lines)-limit:]
-	}
-	return lines
 }

@@ -25,6 +25,7 @@ func (pm *ProcessManager) onProcessExit(mp *ManagedProcess, exit executor.ExitIn
 		runID    string
 		trigger  string
 		failed   bool
+		outcome  exitOutcome
 	)
 	pm.reg.UpdateInfo(key, func(mp *ManagedProcess) {
 		mp.Info.PID = 0
@@ -43,6 +44,11 @@ func (pm *ProcessManager) onProcessExit(mp *ManagedProcess, exit executor.ExitIn
 			shouldRestart = true
 		}
 
+		outcome = exitOutcome{
+			stopping:   mp.stopping,
+			restarting: shouldRestart,
+			errored:    !mp.stopping && mp.Info.Status == process.StatusErrored,
+		}
 		snapshot, runID, trigger = mp.Info, mp.runID, mp.trigger
 	})
 
@@ -51,6 +57,7 @@ func (pm *ProcessManager) onProcessExit(mp *ManagedProcess, exit executor.ExitIn
 	// written from.
 	snapshot.PID = pidOf(mp)
 	pm.recordRun(snapshot, runID, trigger, exit)
+	pm.emitRunExit(snapshot, runID, trigger, exit, outcome)
 
 	// A one-shot cron task's outcome is only knowable here. At fire time
 	// triggerCron could say no more than "launched", so "ok" used to mean
@@ -165,6 +172,7 @@ func (pm *ProcessManager) triggerCron(ns, name string, originalReq *model.AppSta
 			"name", key, "pid", info.PID, "status", info.Status)
 		pm.reg.UpdateCronStatus(key, firedAt, CronStatusSkipped)
 		pm.recordCronSkip(ns, name, firedAt)
+		pm.emitSkip(info, firedAt)
 		return
 	}
 
@@ -183,6 +191,7 @@ func (pm *ProcessManager) triggerCron(ns, name string, originalReq *model.AppSta
 		cronStatus = "failed"
 		pm.recordLaunchFailure(ns, name, runhistory.TriggerCron, err)
 		pm.notifyLaunchFailure(ns, name, runhistory.TriggerCron, err)
+		pm.emitLaunchFailure(ns, name, runhistory.TriggerCron, err)
 	}
 	pm.reg.UpdateCronStatus(key, firedAt, cronStatus)
 }

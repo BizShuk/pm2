@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bizshuk/pm2/logfile"
 	"github.com/bizshuk/pm2/runhistory"
 	"github.com/bizshuk/pm2/workflow"
 )
@@ -24,7 +25,7 @@ func (pm *ProcessManager) notifyStageFailure(run workflow.Run, stage workflow.St
 func (pm *ProcessManager) buildStageFailureMessage(run workflow.Run, stage workflow.StageRun) string {
 	var lines []string
 	if stage.LogName != "" && pm.homeDir != "" {
-		lines = readLogTailLines(filepath.Join(runhistory.WorkflowLogsDir(pm.homeDir), stage.LogName), failureLogTailLines)
+		lines = logfile.TailLines(filepath.Join(runhistory.WorkflowLogsDir(pm.homeDir), stage.LogName), failureLogTailLines)
 	}
 
 	var b strings.Builder

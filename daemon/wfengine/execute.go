@@ -140,6 +140,7 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 	flat := cfg.Flatten()
 	key := cfg.Key()
 	e.openRunLog(cfg, ar)
+	e.emitRunStart(cfg, ar.snapshot())
 	written := map[int]bool{}
 
 	defer func() {
@@ -162,6 +163,7 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 		}
 		e.release(key, ar)
 		e.recordRun(snap, written)
+		e.emitRunEnd(cfg, snap)
 		close(ar.done)
 	}()
 
@@ -216,6 +218,7 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 			}
 			status[i] = runhistory.StatusRunning
 			running++
+			e.emitStageStart(cfg, ar.snapshot(), flat.Stages[i].Name)
 			go func(i int) { results <- e.runStageSafe(ctx, flat, ar, i) }(i)
 		}
 	}
@@ -233,6 +236,7 @@ func (e *Engine) execute(cfg workflow.Config, ar *activeRun) {
 			ar.update(func(run *workflow.Run) { run.Stages[result.Index] = result })
 			snap := ar.snapshot()
 			e.recordSubtask(snap, result)
+			e.emitStageEnd(cfg, snap, result)
 			written[result.Index] = true
 			if e.onStageFailure != nil && result.Status == runhistory.StatusFailed {
 				notified.Add(1)

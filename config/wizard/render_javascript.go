@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bizshuk/pm2/hook"
 	"github.com/bizshuk/pm2/process"
 )
 
@@ -65,6 +66,7 @@ func writeAppJS(output *strings.Builder, app renderedApp) {
 	if app.Optional {
 		output.WriteString(fieldIndent + "optional: true,\n")
 	}
+	writeJSHooks(output, fieldIndent, app.Hooks)
 	output.WriteString(appIndent + "}")
 }
 
@@ -84,6 +86,7 @@ func writeWorkflowJS(output *strings.Builder, wf renderedWorkflow) {
 	if wf.Optional {
 		output.WriteString(fieldIndent + "optional: true,\n")
 	}
+	writeJSHooks(output, fieldIndent, wf.Hooks)
 	writeSubtasksJS(output, fieldIndent, wf.Subtasks)
 	output.WriteString(appIndent + "}")
 }
@@ -121,6 +124,19 @@ func writeSubtasksJS(output *strings.Builder, indent string, stages []renderedSt
 // writeJSStringList writes nothing for nil and `[]` for an empty list,
 // so depends_on keeps its implicit previous-stage dependency apart from
 // an explicit root.
+// writeJSHooks writes a hooks: block, phases in lifecycle order so the
+// file reads the way a run unfolds.
+func writeJSHooks(output *strings.Builder, indent string, hooks hook.Commands) {
+	if len(hooks) == 0 {
+		return
+	}
+	output.WriteString(indent + "hooks: {\n")
+	for _, phase := range hook.UserPhases {
+		writeJSStringList(output, indent+"    ", string(phase), hooks[phase])
+	}
+	output.WriteString(indent + "},\n")
+}
+
 func writeJSStringList(output *strings.Builder, indent, key string, values []string) {
 	if values == nil {
 		return

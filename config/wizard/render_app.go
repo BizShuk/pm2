@@ -1,6 +1,9 @@
 package wizard
 
-import "github.com/bizshuk/pm2/process"
+import (
+	"github.com/bizshuk/pm2/hook"
+	"github.com/bizshuk/pm2/process"
+)
 
 // renderedApp is the user-authored ecosystem projection shared by the JS and
 // JSON renderers. Runtime-only AppConfig fields are intentionally absent.
@@ -17,6 +20,7 @@ type renderedApp struct {
 	MaxRestarts int               `json:"max_restarts"`
 	CWD         string            `json:"cwd,omitempty"`
 	Optional    bool              `json:"optional,omitempty"`
+	Hooks       hook.Commands     `json:"hooks,omitempty"`
 }
 
 func appForRender(app process.AppConfig) renderedApp {
@@ -35,5 +39,6 @@ func appForRender(app process.AppConfig) renderedApp {
 		MaxRestarts: app.MaxRestarts,
 		CWD:         app.CWD,
 		Optional:    app.Optional,
+		Hooks:       app.Hooks,
 	}
 }

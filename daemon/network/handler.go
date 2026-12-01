@@ -32,7 +32,11 @@ func Handle(conn net.Conn, m Manager) {
 		return
 	}
 
+	started := time.Now()
 	resp := Dispatch(req, m)
+	if o, ok := m.(RPCObserver); ok {
+		o.ObserveRPC(string(req.Command), resp.Error == "", time.Since(started))
+	}
 	_ = model.WriteJSON(conn, resp)
 
 	// Post-response hook: CmdKill schedules an os.Exit after the

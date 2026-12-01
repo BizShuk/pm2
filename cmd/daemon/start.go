@@ -113,6 +113,12 @@ func SlackConfig() daemonruntime.SlackConfig {
 	}
 }
 
+// HookConfig resolves the built-in hook endpoints from flat viper keys
+// (metrics_url, alertmanager_url). Empty leaves the handler out.
+func HookConfig() (metricsURL, alertmanagerURL string) {
+	return strings.TrimSpace(viper.GetString("metrics_url")), strings.TrimSpace(viper.GetString("alertmanager_url"))
+}
+
 // RunStart is the shared handler for `pm2 daemon start` and `pm2 start`.
 func RunStart(cmd *cobra.Command, _ []string) error {
 	foreground, err := cmd.Flags().GetBool("foreground")
@@ -124,6 +130,7 @@ func RunStart(cmd *cobra.Command, _ []string) error {
 		srv.WebHost, srv.WebPort = WebConfig(cmd)
 		srv.RemoteHost, srv.RemotePort = RemoteConfig(cmd)
 		srv.Slack = SlackConfig()
+		srv.MetricsURL, srv.AlertmanagerURL = HookConfig()
 		err := srv.Listen(cliruntime.SocketPath())
 		if errors.Is(err, daemonruntime.ErrAlreadyRunning) {
 			// Exit 0, deliberately. The request was "make sure a daemon

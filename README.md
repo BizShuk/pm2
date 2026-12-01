@@ -714,6 +714,7 @@ still ignores keys pm2 does not know at all, as it always has.)
 | `cron` | string | 5-field cron that starts the script | 5-field cron that starts a run | ✗ |
 | `watch` | bool | restart when the script changes | restart when a script subtask's `./` file changes | ✗ |
 | `optional` | bool | register paused unless selected | register paused unless selected | ✗ |
+| `hooks` | map phase → []string | shell commands per phase (see Hooks) | same; also receives its subtasks' events | ✗ |
 | `instances` | int | `1`; parallel copies `<name>-N` | ✗ | ✗ |
 | `cron_restart` | string | cron that restarts the running process | ✗ | ✗ |
 | `max_restarts` | int | `15`; crash auto-restart ceiling | ✗ | ✗ |
@@ -792,6 +793,71 @@ every non-zero task exit that was not a deliberate stop sends a Slack message
 with the host name, task key (`namespace:name`), exit reason, the last 10
 stdout log lines, and the last 10 stderr error log lines. To switch channels,
 update `SLACK_CHANNEL_ID` in `~/.config/pm2/.env` (or the daemon environment).
+
+### Hooks, metrics and alerts
+
+The daemon emits one event at every lifecycle point of a task run. Three
+kinds of consumer listen; each is optional.
+
+| Phase | When | Notes |
+| --- | --- | --- |
+| `start` | a child spawned; a run (or subtask) started | `trigger`: `manual`, `cron`, `watch`, `restart`, `autorestart`, ... |
+| `success` | exit 0; every subtask succeeded | |
+| `failed` | non-zero exit, signal, subtask `timeout`, or a launch with no child | `reason`: `exit` / `signal` / `timeout` / `launch`; last 10 log lines |
+| `skipped` | a cron fire dropped because the previous run is still going | no `end` follows |
+| `end` | every finished run, after `success` / `failed` | `status`: `success` / `failure` / `timeout` / `cancelled` (a stop) |
+| `restarting` | a supervised process exited on its own and will restart | |
+| `errored` | `max_restarts` used up | |
+
+A subtask emits the same phases under its full name (`NS:task/sub`) with
+`scope: "subtask"`. `registered`, `paused`, `resumed`, `deleted`,
+`daemon_start`, and `daemon_stop` exist too, for the built-in consumers only.
+
+**User hooks** — `hooks:` on a top-level task, phase → commands:
+
+```javascript
+{
+    name: "Backup - Daily",
+    script: "./backup.sh",
+    cron: "0 3 * * *",
+    hooks: {
+        failed:  ["./notify-me.sh"],
+        success: ["curl -fsS https://hc-ping.example/abc"],
+    },
+}
+```
+
+Each command runs through `bash -c` in the task's `cwd` and environment, with
+the event as JSON on stdin and `PM2_HOOK_PHASE`, `PM2_HOOK_TASK`,
+`PM2_HOOK_SCOPE`, `PM2_HOOK_RUN_ID`, `PM2_HOOK_STATUS`, `PM2_HOOK_EXIT_CODE`
+set. It is never supervised: killed with its process group after 30 s, its
+output (last 4 KiB) goes to the daemon log. A hook never blocks or changes the
+run. Only the phases in the table above are allowed; a subtask cannot declare
+`hooks` — its events reach its task's hooks.
+
+**Metrics** — set `metrics_url` (`pm2 config --update metrics_url=...`, or env
+`METRICS_URL`) to an OTLP HTTP endpoint,
+e.g. `http://victoriametrics.local:8428/opentelemetry/v1/metrics`. Every 10 s
+the daemon pushes, with `service="pm2"` and `host=<short hostname>`:
+
+| Layer | Metrics |
+| --- | --- |
+| Daemon | `service_build_info`, `service_start_time_seconds`, `pm2_daemon_rpc_requests_total`, `pm2_daemon_rpc_duration_seconds`, `pm2_daemon_persist_failures_total{target}`, `pm2_daemon_hooks_total{handler,phase,status}`, `pm2_daemon_resurrected_tasks` |
+| Task registry | `pm2_tasks{kind,status}`, `pm2_cron_schedules{kind}`, `pm2_registry_ops_total{op}` |
+| Task | `task_runs_total{task,status,trigger}`, `task_run_duration_seconds`, `task_last_success_timestamp_seconds`, `task_interval_seconds`, `task_running`, `pm2_task_restarts_total`, `pm2_task_cpu_ratio`, `pm2_task_memory_bytes` |
+
+`task_*` covers scheduled script tasks, tasks with subtasks, and subtasks — a
+long-running service is not a "run". A stopped (`cancelled`) run is not
+counted. The `pm2 · Overview` dashboard lives in
+`config/dashboard/pm2/overview.json`; push it with `pnpm run run:grafana-dashboards`.
+
+**Alerts** — set `alertmanager_url` (`pm2 config --update alertmanager_url=...`,
+or env `ALERTMANAGER_URL`), e.g.
+`https://alertmanager.local:9093`. Every `failed` posts an alert
+`PM2TaskFailed{service, host, task}` with the reason and log tail; the task's
+next `success` resolves it, otherwise it expires after 24 h. The Slack
+notification above is independent: with both configured, a failure reaches
+Slack twice. Both URLs are read when the daemon starts.
 
 ---
 

@@ -24,6 +24,8 @@ fields documented here instead of assuming upstream PM2 compatibility.
 - Declaring a task that runs subtasks by their dependencies (a pipeline),
   restarting it or one of its subtasks, or reading its run history.
 - Reading a task's trigger history: when it fired, what it exited with.
+- Running a command when a task fails / succeeds (`hooks:`), or pushing pm2
+  metrics and task-failure alerts to Grafana / Alertmanager.
 
 When NOT to use:
 
@@ -264,6 +266,22 @@ GET  /api/workflows/runs/{runID}/logs/{subtask}   one subtask's output (full nam
 Port `8502` (internal admin segment) and host `0.0.0.0` are the defaults; override with `--web-host` /
 `--web-port`, or the flat env vars `APP_WEB_HOST` / `APP_WEB_PORT`. Nested
 config keys such as `web.port` are silently ignored — always use the flat form.
+
+## Hooks, metrics, and alerts
+
+Every task run emits phases: `start`, `success`, `failed`, `skipped`, `end`,
+`restarting`, `errored` (a subtask the same, under its full name). Three
+optional consumers:
+
+| Consumer | Turn on | What it does |
+| --- | --- | --- |
+| `hooks:` on a task | ecosystem field | runs shell commands per phase, event JSON on stdin (see [references/ecosystem-format.md](references/ecosystem-format.md)) |
+| metrics | `pm2 config --update metrics_url=http://victoriametrics.local:8428/opentelemetry/v1/metrics` | OTLP push every 10 s, `service="pm2"`, `host=<short hostname>`: `task_*` for scheduled runs, `pm2_tasks`, `pm2_daemon_*` |
+| alerts | `pm2 config --update alertmanager_url=https://alertmanager.local:9093` | each `failed` posts `PM2TaskFailed` with the log tail; the next `success` resolves it |
+
+Both URLs are read at daemon start: run `pm2 daemon stop && pm2 daemon start`
+after changing them. The Slack notification is separate; with Slack and
+Alertmanager both configured, a failure reaches Slack twice.
 
 ## Run history
 

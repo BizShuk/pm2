@@ -107,6 +107,7 @@ func (e *Engine) execStage(ctx context.Context, se stageExec, cfg workflow.Confi
 		e.exec.Stop(cmd, done, nil, nil)
 		fillExit(result, <-waited)
 		result.Status = runhistory.StatusFailed
+		result.TimedOut = true
 		result.Error = fmt.Sprintf("subtask exceeded its %s timeout", se.Timeout)
 	case <-ctx.Done():
 		e.exec.Stop(cmd, done, nil, nil)

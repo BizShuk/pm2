@@ -25,6 +25,8 @@ type StageRun struct {
 	EndedAt   time.Time
 	LogName   string
 	Error     string
+	// TimedOut marks a failure caused by the subtask's own timeout.
+	TimedOut bool
 
 	// CarriedFrom marks a subtask a restart did not execute because it
 	// had already succeeded in that run.

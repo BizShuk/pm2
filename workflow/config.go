@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bizshuk/pm2/hook"
 	"github.com/bizshuk/pm2/process"
 )
 
@@ -165,6 +166,11 @@ type Config struct {
 	// --all or names it with --with, exactly as it does for a script task.
 	Optional bool `json:"optional,omitempty"`
 
+	// Hooks run at the task's phases; a subtask's events reach its
+	// task's hooks, told apart by the event's scope. Only the top level
+	// declares them — Stage rejects the key like any unknown one.
+	Hooks hook.Commands `json:"hooks,omitempty"`
+
 	// BaseEnv is the CLI's os.Environ() snapshot, stamped at apply time
 	// so a subtask script sees the user's PATH rather than the daemon's
 	// minimal environment. Never written by hand in a config file.
@@ -178,7 +184,7 @@ type Config struct {
 var TopFields = map[string]bool{
 	"namespace": true, "name": true, "subtasks": true, "env": true,
 	"cwd": true, "timeout": true, "cron": true, "watch": true,
-	"version": true, "optional": true,
+	"version": true, "optional": true, "hooks": true,
 }
 
 // Key is the task's identity: "<namespace>:<name>".

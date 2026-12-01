@@ -19,6 +19,7 @@ import (
 	"github.com/bizshuk/pm2/daemon/logstream"
 	"github.com/bizshuk/pm2/daemon/remote"
 	"github.com/bizshuk/pm2/daemon/wfengine"
+	"github.com/bizshuk/pm2/hook"
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
@@ -77,6 +78,15 @@ type ProcessManager struct {
 	history   *runhistory.Store
 	workflows *wfengine.Engine
 
+	// hooks is the single event exit: every lifecycle fact is emitted
+	// here, and metrics, alerts, and user commands are handlers on it.
+	hooks *hook.Bus
+
+	// telemetry records RPCs and silent persistence failures. Nil-safe.
+	telemetry Telemetry
+	// shutdownTelemetry flushes the last metric export at shutdown.
+	shutdownTelemetry func()
+
 	// webStatus is set by Server once it knows where — or whether — the
 	// HTTP dashboard bound. Nil when no Server owns this manager, which
 	// is the shape every daemon unit test uses.
@@ -120,12 +130,14 @@ func NewProcessManager(homeDir string) *ProcessManager {
 		remoteHub:    remote.NewHub(homeDir),
 		startedAt:    time.Now(),
 		RestartDelay: 30 * time.Second,
+		hooks:        hook.NewBus(hookHost()),
 	}
 	// The engine asks the registry whether a key is taken through
 	// TaskKeys, so it is constructed with pm rather than holding a
 	// registry reference of its own.
 	pm.workflows = wfengine.New(homeDir, pm, history)
 	pm.workflows.SetOnStageFailure(pm.notifyStageFailure)
+	pm.workflows.SetHooks(pm.hooks)
 	return pm
 }
 
@@ -170,6 +182,9 @@ func (pm *ProcessManager) StartApp(req *model.AppStartReq) ([]process.ProcessInf
 	defer func() {
 		if len(infos) > 0 {
 			pm.autoSave("start")
+		}
+		for _, info := range infos {
+			pm.emit(scriptEvent(hook.PhaseRegistered, info))
 		}
 	}()
 	instances := req.Instances
@@ -331,6 +346,7 @@ func (pm *ProcessManager) PauseByName(name string) error {
 		if err := pm.workflows.Pause(ref); err != nil {
 			return err
 		}
+		pm.emitOperator(hook.PhasePaused, ref)
 	}
 	if len(targets) == 0 {
 		return nil
@@ -342,6 +358,7 @@ func (pm *ProcessManager) PauseByName(name string) error {
 			mp.paused = true
 			mp.Info.Status = process.StatusPaused
 		})
+		pm.emitOperator(hook.PhasePaused, key)
 	}
 	pm.autoSave("pause")
 	return nil
@@ -363,6 +380,7 @@ func (pm *ProcessManager) ResumeByName(name string) error {
 		if err := pm.workflows.Resume(ref); err != nil {
 			return err
 		}
+		pm.emitOperator(hook.PhaseResumed, ref)
 	}
 	if len(targets) == 0 {
 		return nil
@@ -384,6 +402,7 @@ func (pm *ProcessManager) ResumeByName(name string) error {
 		if _, err := pm.launchProcessWith(appCfg.Name, req, runhistory.TriggerResurrect); err != nil {
 			return fmt.Errorf("resume %s: %w", appCfg.Name, err)
 		}
+		pm.emitOperator(hook.PhaseResumed, key)
 	}
 	pm.autoSave("resume")
 	return nil
@@ -403,13 +422,16 @@ func (pm *ProcessManager) DeleteByName(name string) error {
 		if err := pm.workflows.Delete(ref); err != nil {
 			return err
 		}
+		pm.emitOperator(hook.PhaseDeleted, ref)
 	}
 	if len(targets) == 0 {
 		return nil
 	}
 	for _, mp := range targets {
 		_ = pm.stopProcess(mp)
-		pm.reg.Remove(cronKey(mp.Info.Namespace, mp.Info.Name))
+		key := cronKey(mp.Info.Namespace, mp.Info.Name)
+		pm.reg.Remove(key)
+		pm.emitOperator(hook.PhaseDeleted, key)
 	}
 	pm.autoSave("delete")
 	return nil
@@ -479,6 +501,7 @@ func (pm *ProcessManager) KillAll() {
 	// Cancels every run of a task with subtasks and waits for each to
 	// journal as cancelled, for the same reason as the wait below.
 	pm.workflows.Close()
+	defer pm.closeHooks()
 	// The runs this kill just ended are finished runs, and the journal
 	// records what finished. Returning before their records land would
 	// lose them to the os.Exit the dispatcher schedules ~150 ms later —

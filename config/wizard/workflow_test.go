@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/bizshuk/pm2/config"
+	"github.com/bizshuk/pm2/hook"
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/workflow"
 )
@@ -206,5 +207,36 @@ func TestWriteEcosystemFileRejectsCycle(t *testing.T) {
 	}
 	if _, statErr := os.Stat(output); !os.IsNotExist(statErr) {
 		t.Errorf("invalid document was written anyway: %v", statErr)
+	}
+}
+
+// TestRenderedHooksReload: hooks are user-authored configuration, so a
+// rendered file must reload with them intact in both formats.
+func TestRenderedHooksReload(t *testing.T) {
+	doc := Ecosystem{
+		Apps: []process.AppConfig{{Name: "Backup - Daily", Namespace: "Default", Script: "true", Instances: 1, Cron: "0 3 * * *",
+			Hooks: hook.Commands{hook.PhaseFailed: {"./page.sh", "echo \"x\""}}}},
+		Workflows: []workflow.Config{{Name: "ETL - Daily", Namespace: "Default",
+			Hooks:  hook.Commands{hook.PhaseEnd: {"echo done"}},
+			Stages: []workflow.Stage{{Name: "a", Script: "true"}}}},
+	}
+	for _, format := range []struct {
+		ext    string
+		render func(Ecosystem) string
+	}{{".js", renderEcosystemJS}, {".json", func(d Ecosystem) string { s, _ := renderEcosystemJSON(d); return s }}} {
+		path := filepath.Join(t.TempDir(), "ecosystem.config"+format.ext)
+		if err := os.WriteFile(path, []byte(format.render(doc)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(path)
+		if err != nil {
+			t.Fatalf("%s: reload: %v", format.ext, err)
+		}
+		if got := cfg.Apps[0].Hooks[hook.PhaseFailed]; len(got) != 2 || got[1] != `echo "x"` {
+			t.Errorf("%s: app hooks: %v", format.ext, cfg.Apps[0].Hooks)
+		}
+		if got := cfg.Workflows[0].Hooks[hook.PhaseEnd]; len(got) != 1 {
+			t.Errorf("%s: task hooks: %v", format.ext, cfg.Workflows[0].Hooks)
+		}
 	}
 }

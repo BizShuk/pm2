@@ -16,6 +16,7 @@ import (
 
 	"github.com/bizshuk/pm2/cron"
 	"github.com/bizshuk/pm2/daemon/executor"
+	"github.com/bizshuk/pm2/hook"
 	"github.com/bizshuk/pm2/runhistory"
 	"github.com/bizshuk/pm2/workflow"
 )
@@ -73,6 +74,12 @@ type Engine struct {
 	// unaware of how, or whether, anyone is told.
 	onStageFailure func(workflow.Run, workflow.StageRun)
 
+	// hooks receives every run and subtask lifecycle event. Nil-safe.
+	hooks *hook.Bus
+
+	// onPersistFailure counts a journal append that failed silently.
+	onPersistFailure func(target string)
+
 	mu       sync.RWMutex
 	defs     map[string]workflow.Config
 	inflight map[string]*activeRun
@@ -97,6 +104,27 @@ func New(homeDir string, tasks TaskKeys, history *runhistory.Store) *Engine {
 		defs:     make(map[string]workflow.Config),
 		inflight: make(map[string]*activeRun),
 		watchers: make(map[string][]io.Closer),
+	}
+}
+
+// SetHooks installs the event bus. Call it before Load: the field is
+// read without a lock by every run.
+func (e *Engine) SetHooks(b *hook.Bus) {
+	e.hooks = b
+}
+
+// SetOnPersistFailure installs the silent-write-failure observer. Call
+// it before Load.
+func (e *Engine) SetOnPersistFailure(fn func(target string)) {
+	e.onPersistFailure = fn
+}
+
+// ScheduleCount is the number of armed cron schedules.
+func (e *Engine) ScheduleCount() int { return e.scheduler.EntryCount() }
+
+func (e *Engine) persistFailed() {
+	if e.onPersistFailure != nil {
+		e.onPersistFailure("journal")
 	}
 }
 
@@ -459,6 +487,7 @@ func (e *Engine) recordSubtask(run workflow.Run, st workflow.StageRun) {
 		return
 	}
 	if err := e.history.AppendSubtask(run.ID, run.Key(), run.StartedAt, st.Record()); err != nil {
+		e.persistFailed()
 		slog.Error("subtask history append failed", "task", run.Key(), "run_id", run.ID, "subtask", st.Name, "err", err)
 	}
 }
@@ -476,6 +505,7 @@ func (e *Engine) recordRun(run workflow.Run, written map[int]bool) {
 		}
 	}
 	if err := e.history.AppendWorkflow(run.Record()); err != nil {
+		e.persistFailed()
 		slog.Error("run history append failed", "task", run.Key(), "run_id", run.ID, "err", err)
 	}
 }
@@ -490,4 +520,12 @@ func (e *Engine) logPathOf(name string) string {
 		return ""
 	}
 	return e.runLogPath(name)
+}
+
+// Definition returns the registered definition of key.
+func (e *Engine) Definition(key string) (workflow.Config, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	cfg, ok := e.defs[key]
+	return cfg, ok
 }

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/bizshuk/pm2/hook"
 )
 
 // AppConfig is the single source of truth for a managed process's static
@@ -45,6 +47,11 @@ type AppConfig struct {
 	// the start request; after registration, pause/resume controls runtime
 	// state.
 	Optional bool `json:"optional,omitempty"`
+
+	// Hooks are shell commands the daemon runs at the task's lifecycle
+	// phases (see package hook). Configuration, so they round-trip
+	// through dump.json like every other field.
+	Hooks hook.Commands `json:"hooks,omitempty"`
 }
 
 // Normalize fills in defaults for an AppConfig and resolves relative

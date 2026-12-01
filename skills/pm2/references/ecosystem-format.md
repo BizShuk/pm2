@@ -36,6 +36,7 @@ one-line explanation.
 | `max_restarts` | int      | `15`                              | Non-zero-exit restart ceiling                         |
 | `cwd`          | string   | ecosystem file directory          | Effective working directory for the child             |
 | `optional`     | bool     | `false`                           | Register paused unless selected by start flags        |
+| `hooks`        | object   | `{}`                              | Phase → shell commands run by the daemon (see below)  |
 
 This implementation does not define an `autorestart` field. A clean exit stays
 stopped; a non-zero exit restarts up to `max_restarts`. Copying
@@ -43,6 +44,26 @@ stopped; a non-zero exit restarts up to `max_restarts`. Copying
 
 `version`, `config_file`, `base_env`, and `paused` are runtime-managed fields,
 not ecosystem choices. The wizard neither prompts for nor emits them.
+
+### `hooks`
+
+Phase → list of shell commands, run by the daemon when the task reaches that
+phase. Allowed phases: `start`, `success`, `failed`, `skipped`, `end`,
+`restarting`, `errored`; anything else is a load error.
+
+```javascript
+hooks: {
+    failed:  ["./notify-me.sh"],                          // event JSON on stdin
+    success: ["curl -fsS https://hc-ping.example/abc"],   // dead-man's switch
+},
+```
+
+Each command runs via `bash -c` in the task's `cwd` and environment, gets the
+event as JSON on stdin plus `PM2_HOOK_PHASE` / `PM2_HOOK_TASK` /
+`PM2_HOOK_SCOPE` / `PM2_HOOK_RUN_ID` / `PM2_HOOK_STATUS` /
+`PM2_HOOK_EXIT_CODE`, is killed after 30 s, and never affects the run. A
+subtask's events (`scope: "subtask"`, full name in `task`) reach its task's
+hooks; a subtask cannot declare its own.
 
 ### `cron` vs `cron_restart`
 
@@ -246,6 +267,7 @@ so it is never silently ignored.
 | `cron` | starts the script | starts a run | ✗ |
 | `watch` | restart on script change | restart when a script subtask's `./` file changes | ✗ |
 | `optional` | register paused unless selected | register paused unless selected | ✗ |
+| `hooks` | phase → commands | phase → commands; also gets its subtasks' events | ✗ |
 | `instances` | `1` | ✗ | ✗ |
 | `cron_restart` | restarts the running process | ✗ | ✗ |
 | `max_restarts` | `15` | ✗ | ✗ |

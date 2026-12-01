@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/bizshuk/pm2/hook"
 	"github.com/bizshuk/pm2/workflow"
 )
 
@@ -92,7 +93,16 @@ func (pm *ProcessManager) RegisterWorkflows(cfgs []workflow.Config, applyPaused 
 			cfgs[i].Version = getAppVersion(filepath.Join(cfgs[i].CWD, "package.json"))
 		}
 	}
-	return pm.workflows.Register(cfgs, applyPaused)
+	added, updated, err := pm.workflows.Register(cfgs, applyPaused)
+	if err == nil {
+		for _, cfg := range cfgs {
+			pm.emit(hook.Event{
+				Phase: hook.PhaseRegistered, Scope: hook.ScopeTask,
+				Task: cfg.Key(), Kind: hook.KindSubtasks, Cron: cfg.Cron,
+			})
+		}
+	}
+	return added, updated, err
 }
 
 // ListWorkflows returns every task with subtasks and its latest outcome.

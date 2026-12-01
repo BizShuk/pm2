@@ -1,6 +1,9 @@
 package wizard
 
-import "github.com/bizshuk/pm2/workflow"
+import (
+	"github.com/bizshuk/pm2/hook"
+	"github.com/bizshuk/pm2/workflow"
+)
 
 // renderedStage and renderedWorkflow are the user-authored projection of
 // a task with subtasks, mirroring renderedApp. Runtime-stamped fields —
@@ -31,6 +34,7 @@ type renderedWorkflow struct {
 	Watch     bool              `json:"watch,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
 	Optional  bool              `json:"optional,omitempty"`
+	Hooks     hook.Commands     `json:"hooks,omitempty"`
 
 	Subtasks []renderedStage `json:"subtasks"`
 }
@@ -49,6 +53,7 @@ func workflowForRender(wf workflow.Config) renderedWorkflow {
 		Watch:     wf.Watch,
 		Env:       wf.Env,
 		Optional:  wf.Optional,
+		Hooks:     wf.Hooks,
 
 		Subtasks: stagesForRender(wf.Stages, wf.CWD),
 	}

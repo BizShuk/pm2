@@ -91,6 +91,7 @@ func (e *Engine) cronFire(key string) func() {
 		if _, err := e.Run(key, runhistory.TriggerCron, false); err != nil {
 			slog.Info("cron fire skipped", "task", key, "err", err)
 			e.recordSkip(key, err)
+			e.emitSkip(key, e.cronOf(key), err)
 		}
 	}
 }
@@ -116,6 +117,14 @@ func (e *Engine) recordSkip(key string, cause error) {
 		Error:      cause.Error(),
 	}
 	if err := e.history.AppendWorkflow(rec); err != nil {
+		e.persistFailed()
 		slog.Error("skip record failed", "task", key, "err", err)
 	}
+}
+
+// cronOf returns the registered schedule of key, "" when it has none.
+func (e *Engine) cronOf(key string) string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.defs[key].Cron
 }

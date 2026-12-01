@@ -20,6 +20,7 @@ func (pm *ProcessManager) autoSave(operation string) {
 		return
 	}
 	if err := pm.Save(); err != nil {
+		pm.persistFailed(persistDump)
 		slog.Error("auto-save after registry change failed",
 			"operation", operation,
 			"home_dir", pm.homeDir,

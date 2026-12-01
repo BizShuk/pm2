@@ -12,6 +12,8 @@
 package network
 
 import (
+	"time"
+
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
@@ -106,4 +108,11 @@ type RemoteCapable interface {
 	WorkflowRunInfo(id string) (runhistory.WorkflowRecord, bool, error)
 	WorkflowStageLog(req model.StageLogReq) (string, error)
 	SubscribeLogs(target string, req model.LogSubscribeReq) (LogStream, error)
+}
+
+// RPCObserver is optional: a Manager that implements it is told about
+// every dispatched request, for metrics. Kept separate from Manager so a
+// test double need not grow a method it does not care about.
+type RPCObserver interface {
+	ObserveRPC(command string, ok bool, d time.Duration)
 }

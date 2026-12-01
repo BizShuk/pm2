@@ -79,6 +79,7 @@ func (pm *ProcessManager) recordRun(info process.ProcessInfo, runID, trigger str
 		Status:     status,
 	})
 	if err != nil {
+		pm.persistFailed(persistJournal)
 		logHistoryFailure(err, "event", runhistory.EventRun, "task", cronKey(info.Namespace, info.Name))
 	}
 }
@@ -102,6 +103,7 @@ func (pm *ProcessManager) recordCronSkip(namespace, name string, firedAt time.Ti
 		Detail:    "previous run still active",
 	})
 	if err != nil {
+		pm.persistFailed(persistJournal)
 		logHistoryFailure(err, "event", runhistory.EventCronSkip, "task", cronKey(namespace, name))
 	}
 }
@@ -127,6 +129,7 @@ func (pm *ProcessManager) recordLaunchFailure(namespace, name, trigger string, c
 		Detail:    detail,
 	})
 	if err != nil {
+		pm.persistFailed(persistJournal)
 		logHistoryFailure(err, "event", runhistory.EventLaunchFail, "task", cronKey(namespace, name))
 	}
 }
