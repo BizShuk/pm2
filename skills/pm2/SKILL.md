@@ -532,6 +532,12 @@ the implicit previous-stage dependency) is
 
 ### Example
 
+Put a flow diagram comment above every workflow you write: `depends_on`,
+implicit previous-stage edges, and `continue_on_error` are hard to see in a
+flat stage list. Draw an arrow for "must finish before", mark a tolerated
+dependency with a dotted edge plus its `continue_on_error`, and note a nested
+`workflow:` stage by its key.
+
 ```javascript
 module.exports = {
     apps: [
@@ -539,6 +545,12 @@ module.exports = {
         { name: "Unit Tests - On Demand", script: "./scripts/test.sh", optional: true }
     ],
     workflows: [
+        // ci:nightly  (cron 02:00; arrow = "must finish before")
+        //
+        //   pull ──> test ──┐
+        //                   ├──> ship ══> workflow ci:deploy (push)
+        //   lint ┄┄┄┄┄┄┄┄┄┄┄┘
+        //          ┄ continue_on_error: ["lint"] → a failed lint does not block ship
         {
             name: "nightly",
             namespace: "ci",
@@ -557,6 +569,7 @@ module.exports = {
                 { name: "ship", workflow: "ci:deploy", depends_on: ["test", "lint"], continue_on_error: ["lint"] }
             ]
         },
+        // ci:deploy:  push
         {
             name: "deploy",
             namespace: "ci",

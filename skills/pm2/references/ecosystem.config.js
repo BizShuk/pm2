@@ -203,6 +203,12 @@ module.exports = {
         // ──────────────────────────────────────────────────────────
         // Pattern A: nightly pipeline mixing all three stage kinds
         // ──────────────────────────────────────────────────────────
+        // Flow (arrow = "must finish before"):
+        //
+        //   pull ──> test ──┐
+        //                   ├──> ship ══> workflow ci:deploy (build ──> release)
+        //   lint ┄┄┄┄┄┄┄┄┄┄┄┘
+        //          ┄ continue_on_error: ["lint"] → a failed lint does not block ship
         {
             name: "nightly",
             namespace: "ci",
@@ -231,6 +237,8 @@ module.exports = {
         //   /api/webhooks/ci:deploy
         // That endpoint is unauthenticated and reachable from the
         // network by default.
+        //
+        // Flow:  build ──> release   (no depends_on: declaration order)
         {
             name: "deploy",
             namespace: "ci",
