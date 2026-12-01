@@ -28,7 +28,7 @@ func TestPauseDuringCronFireLeavesNoSchedule(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "racecron",
 			Script:    "/bin/echo",
 			Args:      []string{"tick"},
@@ -41,13 +41,13 @@ func TestPauseDuringCronFireLeavesNoSchedule(t *testing.T) {
 
 	for i := range 40 {
 		time.Sleep(70 * time.Millisecond) // land near a fire boundary
-		if err := s.PauseByName("default:racecron"); err != nil {
+		if err := s.PauseByName("Default:racecron"); err != nil {
 			t.Fatalf("pause iter %d: %v", i, err)
 		}
 		// Let any in-flight fire finish its (guarded) relaunch attempt.
 		time.Sleep(20 * time.Millisecond)
 
-		info, _ := s.reg.SnapshotOne("default:racecron")
+		info, _ := s.reg.SnapshotOne("Default:racecron")
 		if info.Status != process.StatusPaused {
 			t.Fatalf("iter %d: status=%s, want paused", i, info.Status)
 		}
@@ -55,10 +55,10 @@ func TestPauseDuringCronFireLeavesNoSchedule(t *testing.T) {
 			t.Fatalf("iter %d: paused task has %d scheduler entries, want 0 — it would keep firing", i, got)
 		}
 
-		if err := s.ResumeByName("default:racecron"); err != nil {
+		if err := s.ResumeByName("Default:racecron"); err != nil {
 			t.Fatalf("resume iter %d: %v", i, err)
 		}
 	}
 
-	_ = s.StopByName("default:racecron")
+	_ = s.StopByName("Default:racecron")
 }

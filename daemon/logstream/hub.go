@@ -102,7 +102,7 @@ func NewHub() *Hub {
 // and Filter.Tasks.
 func TaskKey(namespace, name string) string {
 	if namespace == "" {
-		namespace = "default"
+		namespace = "Default"
 	}
 	return namespace + ":" + name
 }

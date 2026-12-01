@@ -21,7 +21,7 @@ func TestHubPublishesUnbufferedPartialWrites(t *testing.T) {
 	defer sub.Close()
 
 	var dst nopWriteCloser
-	w := hub.TapWriter("default", "api", StreamStdout, &dst)
+	w := hub.TapWriter("Default", "api", StreamStdout, &dst)
 
 	// Partial write without trailing newline must arrive immediately.
 	if _, err := w.Write([]byte("loading...")); err != nil {
@@ -30,7 +30,7 @@ func TestHubPublishesUnbufferedPartialWrites(t *testing.T) {
 
 	select {
 	case got := <-sub.C:
-		if got.Task != "default:api" || got.Stream != StreamStdout || got.Data != "loading..." {
+		if got.Task != "Default:api" || got.Stream != StreamStdout || got.Data != "loading..." {
 			t.Fatalf("unexpected chunk: %+v", got)
 		}
 		if got.Seq == 0 {

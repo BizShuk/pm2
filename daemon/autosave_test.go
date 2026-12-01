@@ -34,7 +34,7 @@ func startSleeper(t *testing.T, pm *ProcessManager, name string) {
 	t.Helper()
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      name,
 			Script:    "sleep",
 			Args:      []string{"30"},
@@ -56,7 +56,7 @@ func TestStartAppAutoSaves(t *testing.T) {
 	startSleeper(t, pm, "autosave-a")
 
 	names := dumpNames(t, home)
-	if len(names) != 1 || names[0] != "default:autosave-a" {
+	if len(names) != 1 || names[0] != "Default:autosave-a" {
 		t.Fatalf("dump.json = %v, want [default:autosave-a]", names)
 	}
 }
@@ -72,12 +72,12 @@ func TestDeleteByNameAutoSaves(t *testing.T) {
 	startSleeper(t, pm, "autosave-a")
 	startSleeper(t, pm, "autosave-b")
 
-	if err := pm.DeleteByName("default:autosave-a"); err != nil {
+	if err := pm.DeleteByName("Default:autosave-a"); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 
 	names := dumpNames(t, home)
-	if len(names) != 1 || names[0] != "default:autosave-b" {
+	if len(names) != 1 || names[0] != "Default:autosave-b" {
 		t.Fatalf("dump.json = %v, want [default:autosave-b]", names)
 	}
 }
@@ -118,14 +118,14 @@ func TestPauseAndResumeAutoSave(t *testing.T) {
 
 	startSleeper(t, pm, "autosave-a")
 
-	if err := pm.PauseByName("default:autosave-a"); err != nil {
+	if err := pm.PauseByName("Default:autosave-a"); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 	if !dumpPaused(t, home, "autosave-a") {
 		t.Error("dump.json does not record the pause")
 	}
 
-	if err := pm.ResumeByName("default:autosave-a"); err != nil {
+	if err := pm.ResumeByName("Default:autosave-a"); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	if dumpPaused(t, home, "autosave-a") {
@@ -147,8 +147,8 @@ func TestStopAndRestartAutoSave(t *testing.T) {
 		op string
 		fn func() error
 	}{
-		{"stop", func() error { return pm.StopByName("default:autosave-a") }},
-		{"restart", func() error { return pm.RestartByName("default:autosave-a") }},
+		{"stop", func() error { return pm.StopByName("Default:autosave-a") }},
+		{"restart", func() error { return pm.RestartByName("Default:autosave-a") }},
 	} {
 		if err := os.Remove(dumpPath); err != nil {
 			t.Fatalf("remove dump.json before %s: %v", tc.op, err)
@@ -176,7 +176,7 @@ func TestInternalRestartDoesNotAutoSave(t *testing.T) {
 		t.Fatalf("remove dump.json: %v", err)
 	}
 
-	if err := pm.restartTargets("default:autosave-a", "test"); err != nil {
+	if err := pm.restartTargets("Default:autosave-a", "test"); err != nil {
 		t.Fatalf("restartTargets: %v", err)
 	}
 
@@ -210,8 +210,8 @@ func dumpPaused(t *testing.T, homeDir, name string) bool {
 func TestResurrectDoesNotRewriteDump(t *testing.T) {
 	home := testDir(t)
 	entries := []process.AppConfig{
-		{Namespace: "default", Name: "autosave-a", Script: "sleep", Args: []string{"30"}, Instances: 1},
-		{Namespace: "default", Name: "autosave-broken", Script: "/nonexistent/binary", Instances: 1},
+		{Namespace: "Default", Name: "autosave-a", Script: "sleep", Args: []string{"30"}, Instances: 1},
+		{Namespace: "Default", Name: "autosave-broken", Script: "/nonexistent/binary", Instances: 1},
 	}
 	data, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {

@@ -171,7 +171,7 @@ module.exports = {
         { name: "Api - Always", script: "./bin/api" },
         {
             name: "Nightly - Daily",  // required; <Purpose> - <Frequency>
-            namespace: "ci",          // default "default"
+            namespace: "CI",          // default "Default", Capital Case
             cron: "0 2 * * *",        // optional schedule — only a top-level task has one
             timeout: "30m",           // default ceiling for each subtask
             cwd: "./repo",            // default working directory

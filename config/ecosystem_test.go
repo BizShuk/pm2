@@ -99,7 +99,7 @@ const treeFixtureJS = `module.exports = {
         { name: "Api - Always", script: "./bin/api" },
         {
             name: "Nightly - Daily",
-            namespace: "ci",
+            namespace: "Test_CI",
             cron: "0 2 * * *",
             timeout: "30m",
             env: { CI: "1" },
@@ -120,7 +120,7 @@ const treeFixtureJSON = `{
         { "name": "Api - Always", "script": "./bin/api" },
         {
             "name": "Nightly - Daily",
-            "namespace": "ci",
+            "namespace": "Test_CI",
             "cron": "0 2 * * *",
             "timeout": "30m",
             "env": { "CI": "1" },
@@ -180,7 +180,7 @@ func TestAppsEntriesAreSortedByKind(t *testing.T) {
 		t.Fatalf("want 1 script task and 1 task with subtasks, got %d and %d", len(cfg.Apps), len(cfg.Workflows))
 	}
 	nightly := cfg.Workflows[0]
-	if nightly.Key() != "ci:Nightly - Daily" || nightly.ConfigFile != path || nightly.CWD != dir {
+	if nightly.Key() != "Test_CI:Nightly - Daily" || nightly.ConfigFile != path || nightly.CWD != dir {
 		t.Errorf("task: got key=%q file=%q cwd=%q", nightly.Key(), nightly.ConfigFile, nightly.CWD)
 	}
 	if want := filepath.Join(dir, "scripts/pull.sh"); nightly.Stages[0].Script != want {

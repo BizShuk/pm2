@@ -88,3 +88,21 @@ func capitalWords(s string) string {
 	}
 	return strings.Join(words, " ")
 }
+
+// TEST_NAMESPACE_PREFIX marks a namespace that belongs to test code, e.g.
+// `Test_CI`; the rest of the name still follows Capital Case.
+const TEST_NAMESPACE_PREFIX = "Test_"
+
+// namespacePattern is Capital Case: one or more words, each starting
+// upper-case (or with a digit), with no `:` or `/` that would break a key.
+// Test code may prefix it with TEST_NAMESPACE_PREFIX.
+var namespacePattern = regexp.MustCompile(`^(` + TEST_NAMESPACE_PREFIX + `)?[A-Z0-9][A-Za-z0-9]*( [A-Z0-9][A-Za-z0-9]*)*$`)
+
+// ValidateNamespace rejects a namespace outside Capital Case, e.g. `Infra`,
+// `CI`, or a test namespace such as `Test_CI`.
+func ValidateNamespace(namespace string) error {
+	if namespacePattern.MatchString(namespace) {
+		return nil
+	}
+	return fmt.Errorf("namespace %q must be Capital Case (each word starts upper-case, letters and digits only), optionally prefixed %q for tests, e.g. `Infra`, `Test_CI`", namespace, TEST_NAMESPACE_PREFIX)
+}

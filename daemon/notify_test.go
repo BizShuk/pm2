@@ -130,7 +130,7 @@ func TestSuccessfulAndDeliberatelyStoppedTasksDoNotNotify(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("StartApp clean-task: %v", err)
 	}
-	waitForStatus(t, pm, "default:clean-task", process.StatusStopped)
+	waitForStatus(t, pm, "Default:clean-task", process.StatusStopped)
 
 	// 2. Deliberately stopped long-running task (killed by SIGTERM via StopByName) must not notify.
 	if _, err := pm.StartApp(&model.AppStartReq{AppConfig: process.AppConfig{
@@ -212,7 +212,7 @@ func TestNotifierErrorDoesNotBreakTaskLifecycle(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("StartApp: %v", err)
 	}
-	waitForStatus(t, pm, "default:broken", process.StatusErrored)
+	waitForStatus(t, pm, "Default:broken", process.StatusErrored)
 	if !pm.WaitForExits(exitDrainTimeout) {
 		t.Fatal("WaitForExits timed out")
 	}

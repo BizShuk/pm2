@@ -11,8 +11,8 @@ import (
 
 func fixtureApps() []process.AppConfig {
 	return []process.AppConfig{
-		{Namespace: "default", Name: "daily-report", Script: "./report.sh"},
-		{Namespace: "default", Name: "planner", Script: "./planner.sh", Optional: true},
+		{Namespace: "Default", Name: "daily-report", Script: "./report.sh"},
+		{Namespace: "Default", Name: "planner", Script: "./planner.sh", Optional: true},
 		{Namespace: "infra", Name: "auditor", Script: "./audit.sh", Optional: true},
 	}
 }
@@ -178,7 +178,7 @@ func TestChooseSingleAppListsAndReturnsOnlyChosenApp(t *testing.T) {
 	if app.Name != "auditor" {
 		t.Fatalf("selected app = %q, want auditor", app.Name)
 	}
-	for _, want := range []string{"1) default:daily-report", "2) default:planner", "3) infra:auditor", "Choose one app"} {
+	for _, want := range []string{"1) Default:daily-report", "2) Default:planner", "3) infra:auditor", "Choose one app"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("prompt output %q does not contain %q", out.String(), want)
 		}
@@ -212,8 +212,8 @@ func registeredFixture(entries map[string]process.Status) registeredTasks {
 // task keeps its paused state whatever its `optional` field says.
 func TestSelectAppsKeepsExistingPausedState(t *testing.T) {
 	registered := registeredFixture(map[string]process.Status{
-		"default:daily-report": process.StatusPaused, // required, user paused it
-		"default:planner":      process.StatusOnline, // optional, user resumed it
+		"Default:daily-report": process.StatusPaused, // required, user paused it
+		"Default:planner":      process.StatusOnline, // optional, user resumed it
 	})
 	selected, paused := selectApps(fixtureApps(), false, nil, registered)
 	if !selected[0].Paused {
@@ -249,8 +249,8 @@ func TestSelectAppsMatchesExistingByConfigFile(t *testing.T) {
 // state is --follow-optional's job, which passes no registered tasks.
 func TestSelectAppsExistingStateWinsOverActivationFlags(t *testing.T) {
 	registered := registeredFixture(map[string]process.Status{
-		"default:daily-report": process.StatusPaused,
-		"default:planner":      process.StatusPaused,
+		"Default:daily-report": process.StatusPaused,
+		"Default:planner":      process.StatusPaused,
 	})
 	selected, _ := selectApps(fixtureApps(), true, []string{"planner"}, registered)
 	if !selected[0].Paused || !selected[1].Paused {
@@ -272,7 +272,7 @@ func TestSelectAppsWithoutRegisteredFollowsOptional(t *testing.T) {
 }
 
 func TestRegisteredPausedStateAcrossInstances(t *testing.T) {
-	app := process.AppConfig{Namespace: "default", Name: "api", Instances: 2}
+	app := process.AppConfig{Namespace: "Default", Name: "api", Instances: 2}
 	tests := []struct {
 		name       string
 		entries    map[string]process.Status
@@ -281,10 +281,10 @@ func TestRegisteredPausedStateAcrossInstances(t *testing.T) {
 	}{
 		{name: "none registered", entries: nil},
 		{name: "all paused", entries: map[string]process.Status{
-			"default:api-0": process.StatusPaused, "default:api-1": process.StatusPaused,
+			"Default:api-0": process.StatusPaused, "Default:api-1": process.StatusPaused,
 		}, wantPaused: true, wantFound: true},
 		{name: "one running", entries: map[string]process.Status{
-			"default:api-0": process.StatusPaused, "default:api-1": process.StatusOnline,
+			"Default:api-0": process.StatusPaused, "Default:api-1": process.StatusOnline,
 		}, wantFound: true},
 	}
 	for _, tt := range tests {
@@ -301,12 +301,12 @@ func TestRegisteredPausedStateAcrossInstances(t *testing.T) {
 // workflow as on an app, and --with may name either.
 func TestOptionalWorkflowFollowsTheAppPolicy(t *testing.T) {
 	wfs := []workflow.Config{
-		{Namespace: "ci", Name: "nightly", Optional: true},
-		{Namespace: "ci", Name: "build"},
-		{Namespace: "ci", Name: "deploy", Optional: true},
+		{Namespace: "Test_CI", Name: "nightly", Optional: true},
+		{Namespace: "Test_CI", Name: "build"},
+		{Namespace: "Test_CI", Name: "deploy", Optional: true},
 	}
-	appWith, wfWith := splitWith(fixtureApps(), wfs, []string{"ci:deploy", "planner"})
-	if err := unknownWith([]string{"ci:deploy", "planner"}, appWith, wfWith); err != nil {
+	appWith, wfWith := splitWith(fixtureApps(), wfs, []string{"Test_CI:deploy", "planner"})
+	if err := unknownWith([]string{"Test_CI:deploy", "planner"}, appWith, wfWith); err != nil {
 		t.Fatalf("unknownWith: %v", err)
 	}
 	if len(appWith) != 1 || len(wfWith) != 1 {

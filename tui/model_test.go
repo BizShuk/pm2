@@ -392,7 +392,7 @@ func TestActionNoticeSurfacesAndClears(t *testing.T) {
 // TestRecomputeNamespaces checks that the chip strip is built from the
 // unfiltered process list: "All" prepended at index 0, every distinct
 // namespace present, sorted, and an empty Namespace field normalised
-// to "default" (matches process.AppConfig.Normalize).
+// to "Default" (matches process.AppConfig.Normalize).
 func TestRecomputeNamespaces(t *testing.T) {
 	m := New("sock", false)
 	m.allProcs = []process.ProcessInfo{
@@ -400,11 +400,11 @@ func TestRecomputeNamespaces(t *testing.T) {
 		{AppConfig: process.AppConfig{Name: "b", Namespace: "dev"}},
 		{AppConfig: process.AppConfig{Name: "c", Namespace: "prod"}},
 		{AppConfig: process.AppConfig{Name: "d", Namespace: "staging"}},
-		{AppConfig: process.AppConfig{Name: "e"}}, // empty namespace → "default"
+		{AppConfig: process.AppConfig{Name: "e"}}, // empty namespace → "Default"
 	}
 	m.recomputeNamespaces()
 
-	want := []string{"All", "default", "dev", "prod", "staging"}
+	want := []string{"All", "Default", "dev", "prod", "staging"}
 	if len(m.namespaces) != len(want) {
 		t.Fatalf("namespaces = %v, want %v", m.namespaces, want)
 	}

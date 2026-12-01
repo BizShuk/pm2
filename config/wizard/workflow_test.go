@@ -30,7 +30,7 @@ func collectWith(t *testing.T, lines []string) (Ecosystem, string) {
 func TestCollectAnswersSubtasks(t *testing.T) {
 	lines := append(append([]string{}, appAnswers...),
 		"y",         // add a task with subtasks
-		"ci",        // namespace
+		"Test_CI",   // namespace
 		"build",     // purpose
 		"0 3 * * *", // cron
 		"30m",       // timeout
@@ -57,7 +57,7 @@ func TestCollectAnswersSubtasks(t *testing.T) {
 		t.Fatalf("expected 1 task with subtasks, got %d\n%s", len(doc.Workflows), out)
 	}
 	wf := doc.Workflows[0]
-	if wf.Key() != "ci:Build - Daily" || !wf.Watch || !wf.Optional || wf.Timeout != "30m" {
+	if wf.Key() != "Test_CI:Build - Daily" || !wf.Watch || !wf.Optional || wf.Timeout != "30m" {
 		t.Errorf("task: key=%q watch=%v optional=%v timeout=%q", wf.Key(), wf.Watch, wf.Optional, wf.Timeout)
 	}
 	if len(wf.Stages) != 2 {
@@ -93,11 +93,11 @@ func TestRenderedTaskReloads(t *testing.T) {
 	doc := Ecosystem{
 		Apps: []process.AppConfig{DefaultApp()},
 		Workflows: []workflow.Config{{
-			Namespace: "ci",
+			Namespace: "Test_CI",
 			Name:      "Build - Daily",
 			Cron:      "0 3 * * *",
 			Timeout:   "30m",
-			Env:       map[string]string{"CI": "1"},
+			Env:       map[string]string{"Test_CI": "1"},
 			Stages: []workflow.Stage{
 				{Name: "unit", Script: "npm", Args: []string{"test"}, Timeout: "5m"},
 				{Name: "checks", Subtasks: []workflow.Stage{
@@ -132,7 +132,7 @@ func TestRenderedTaskReloads(t *testing.T) {
 			t.Fatalf("%s: want 1 + 1 tasks, got %d + %d\n%s", tc.format, len(cfg.Apps), len(cfg.Workflows), data)
 		}
 		got := cfg.Workflows[0]
-		if got.Key() != "ci:Build - Daily" || got.Cron != "0 3 * * *" || got.Timeout != "30m" {
+		if got.Key() != "Test_CI:Build - Daily" || got.Cron != "0 3 * * *" || got.Timeout != "30m" {
 			t.Errorf("%s: key/cron/timeout = %q/%q/%q", tc.format, got.Key(), got.Cron, got.Timeout)
 		}
 		if len(got.Stages) != 3 || len(got.Stages[1].Subtasks) != 2 {
@@ -155,7 +155,7 @@ func TestRenderedTaskReloads(t *testing.T) {
 // shell, and it must never reach a file people commit.
 func TestRenderedWorkflowOmitsRuntimeFields(t *testing.T) {
 	doc := Ecosystem{Workflows: []workflow.Config{{
-		Namespace:  "ci",
+		Namespace:  "Test_CI",
 		Name:       "Build - Daily",
 		ConfigFile: "/tmp/other/ecosystem.config.js",
 		BaseEnv:    []string{"AWS_SECRET_ACCESS_KEY=hunter2"},
@@ -181,11 +181,11 @@ func TestMergeDocumentsKeepsWorkflowsByKey(t *testing.T) {
 	mk := func(namespace, name string) workflow.Config {
 		return workflow.Config{Namespace: namespace, Name: name, Stages: []workflow.Stage{{Name: "s", Script: "true"}}}
 	}
-	existing := Ecosystem{Workflows: []workflow.Config{mk("ci", "Build - Daily")}}
-	incoming := Ecosystem{Workflows: []workflow.Config{mk("ci", "Build - Daily"), mk("nightly", "Build - Daily")}}
+	existing := Ecosystem{Workflows: []workflow.Config{mk("Test_CI", "Build - Daily")}}
+	incoming := Ecosystem{Workflows: []workflow.Config{mk("Test_CI", "Build - Daily"), mk("Test_Nightly", "Build - Daily")}}
 
 	merged, counts := mergeDocuments(existing, incoming)
-	if counts.workflowsSkipped != 1 || len(merged.Workflows) != 2 || merged.Workflows[1].Key() != "nightly:Build - Daily" {
+	if counts.workflowsSkipped != 1 || len(merged.Workflows) != 2 || merged.Workflows[1].Key() != "Test_Nightly:Build - Daily" {
 		t.Errorf("merge: skipped=%d got %+v", counts.workflowsSkipped, merged.Workflows)
 	}
 }
@@ -194,7 +194,7 @@ func TestMergeDocumentsKeepsWorkflowsByKey(t *testing.T) {
 // a file it already knows pm2 apply will reject — and writes nothing.
 func TestWriteEcosystemFileRejectsCycle(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "ecosystem.config.js")
-	doc := Ecosystem{Workflows: []workflow.Config{{Namespace: "ci", Name: "Loop - Daily", Stages: []workflow.Stage{
+	doc := Ecosystem{Workflows: []workflow.Config{{Namespace: "Test_CI", Name: "Loop - Daily", Stages: []workflow.Stage{
 		{Name: "a", Script: "x", DependsOn: []string{"b"}},
 		{Name: "b", Script: "x"},
 	}}}}

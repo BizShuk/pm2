@@ -18,6 +18,9 @@ func validateDocument(doc Ecosystem) error {
 			return err
 		}
 		app.Normalize("")
+		if err := process.ValidateNamespace(app.Namespace); err != nil {
+			return err
+		}
 		keys[app.Namespace+":"+app.Name] = true
 	}
 	for _, wf := range doc.Workflows {
@@ -25,6 +28,9 @@ func validateDocument(doc Ecosystem) error {
 			return err
 		}
 		wf.Normalize("")
+		if err := process.ValidateNamespace(wf.Namespace); err != nil {
+			return err
+		}
 		if keys[wf.Key()] {
 			return fmt.Errorf("task %s is declared twice", wf.Key())
 		}

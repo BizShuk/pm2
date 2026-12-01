@@ -52,7 +52,7 @@ module.exports = {
         // Demo pipeline: greet in a group, tolerate one failure, block on another.
         {
             name: "Hello World - Daily",
-            namespace: "local",
+            namespace: "Local",
             cron: "0 17 * * *", // every day at 17:00
             timeout: "1m",
             env: { DIR },

@@ -15,7 +15,7 @@ const (
 	// EcoPlannerNS is the namespace assigned to processes installed via
 	// `wizard install --system-planner` / `--business-planner`. The
 	// prompt text is owned by cmd/wizard/prompt.
-	EcoPlannerNS = "planner"
+	EcoPlannerNS = "Planner"
 )
 
 var (

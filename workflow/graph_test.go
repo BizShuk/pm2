@@ -31,16 +31,16 @@ func TestSiblingCycleRejected(t *testing.T) {
 }
 
 func TestResolve(t *testing.T) {
-	defs := defsOf(wf("default", "deploy"), wf("ci", "deploy"), wf("ci", "unique"))
+	defs := defsOf(wf("Default", "deploy"), wf("CI", "deploy"), wf("CI", "unique"))
 	tests := []struct {
 		ref  string
 		want string
 		ok   bool
 	}{
-		{"ci:deploy", "ci:deploy", true},
-		{"ci:missing", "", false},
-		{"deploy", "default:deploy", true},
-		{"unique", "ci:unique", true},
+		{"CI:deploy", "CI:deploy", true},
+		{"CI:missing", "", false},
+		{"deploy", "Default:deploy", true},
+		{"unique", "CI:unique", true},
 		{"nosuch", "", false},
 	}
 	for _, tt := range tests {

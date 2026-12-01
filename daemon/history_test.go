@@ -287,7 +287,7 @@ func TestWaitForExitsDrainsTheRunJournal(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("StartApp: %v", err)
 	}
-	waitForStatus(t, pm, "default:quick", process.StatusStopped)
+	waitForStatus(t, pm, "Default:quick", process.StatusStopped)
 
 	if !pm.WaitForExits(exitDrainTimeout) {
 		t.Fatal("exit bookkeeping did not drain within the timeout")

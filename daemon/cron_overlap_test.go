@@ -20,11 +20,11 @@ func TestCronFireSkippedWhileRunning(t *testing.T) {
 	testDir := testDir(t)
 	pm := newTestPM(t, testDir)
 
-	const key = "default:cron-overlap-app"
+	const key = "Default:cron-overlap-app"
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "cron-overlap-app",
 			// Runs far longer than the interval, so every fire after the
 			// first one lands on top of a live child.
@@ -87,11 +87,11 @@ func TestCronFireRunsWhenIdle(t *testing.T) {
 	testDir := testDir(t)
 	pm := newTestPM(t, testDir)
 
-	const key = "default:cron-idle-app"
+	const key = "Default:cron-idle-app"
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "cron-idle-app",
 			// Exits immediately, so each fire finds the task idle again.
 			Script:    "/usr/bin/true",

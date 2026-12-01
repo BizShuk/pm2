@@ -4,7 +4,7 @@ import "path/filepath"
 
 const (
 	// DefaultNamespace is assigned when an app does not declare a namespace.
-	DefaultNamespace = "default"
+	DefaultNamespace = "Default"
 	// DefaultInstances is the fallback process instance count.
 	DefaultInstances = 1
 	// DefaultMaxRestarts is the fallback crash-restart limit.

@@ -14,7 +14,7 @@
 // ─── AppConfig fields ──────────────────────────────────────────────
 //
 //   name          string   Process name (default: script filename)
-//   namespace     string   Group label shown in `pm2 list` (default: "default")
+//   namespace     string   Group label shown in `pm2 list` (default: "Default"; Capital Case)
 //   script        string   Path or $PATH-resolvable command (required)
 //   args          []string Arguments passed to the script
 //   instances     int      Number of process copies (default: 1)
@@ -39,7 +39,7 @@
 // ─── Task with subtasks: an apps entry with `subtasks` ──────────────
 //
 //   name          string   Required; <Purpose> - <Frequency>
-//   namespace     string   Same namespace space as script tasks (default: "default")
+//   namespace     string   Same namespace space as script tasks (default: "Default"; Capital Case)
 //   subtasks      []       At least one; started as depends_on allows
 //   cron          string   Schedule that starts a run (only a top-level task has one)
 //   watch         bool     Restart when a script subtask's file changes
@@ -73,7 +73,7 @@
 //
 //   - One ecosystem.config.js per repo root.
 //   - Each task under `apps` MUST have a one-line comment explaining its purpose.
-//   - Use `namespace` to group by concern: "Service", "Local", "Agent", "planner".
+//   - Use `namespace` to group by concern: "Service", "Local", "Agent", "Planner".
 //   - For one-shot cron tasks: set `cron` (not `cron_restart`).
 //   - For long-running daemons that restart on a schedule: set `cron_restart`.
 //   - Log paths are derived from the task name; they are not configurable.
@@ -138,7 +138,7 @@ module.exports = {
                 "-p",
                 "run /system-planner for current workspace"
             ],
-            namespace: "planner",
+            namespace: "Planner",
             instances: 1,
             cron: "10 0-9 * * *",
             watch: false
@@ -220,7 +220,7 @@ module.exports = {
         // Nightly CI: pull, test in parallel, ship and deploy.
         {
             name: "Nightly Build - Daily",
-            namespace: "ci",
+            namespace: "CI",
             cron: "0 2 * * *",
             timeout: "30m",
             env: { CI: "1" },
@@ -272,7 +272,7 @@ module.exports = {
         // Roll production back to the previous release on demand.
         {
             name: "Rollback - On Demand",
-            namespace: "ci",
+            namespace: "CI",
             optional: true,
             cwd: "/srv/app",
             subtasks: [

@@ -30,7 +30,7 @@ func TestTaskRecordSchema(t *testing.T) {
 		TS:         mustTime(t, "2026-08-28T03:00:12"),
 		Event:      EventRun,
 		RunID:      "20260828T030012-a1b2c3",
-		Namespace:  "default",
+		Namespace:  "Default",
 		Name:       "nightly-scan",
 		ID:         3,
 		Trigger:    TriggerCron,
@@ -48,7 +48,7 @@ func TestTaskRecordSchema(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	want := `{"ts":"2026-08-28T03:00:12Z","kind":"task","event":"run",` +
-		`"run_id":"20260828T030012-a1b2c3","ns":"default","name":"nightly-scan",` +
+		`"run_id":"20260828T030012-a1b2c3","ns":"Default","name":"nightly-scan",` +
 		`"id":3,"trigger":"cron","pid":4242,"started_at":"2026-08-28T03:00:00Z",` +
 		`"duration_ms":12000,"exit_code":3,"restarts":1,"status":"failed"}`
 	if string(got) != want {
@@ -168,7 +168,7 @@ func TestAppendThenQueryRoundTrip(t *testing.T) {
 	for i, at := range []time.Time{day1, day1.Add(time.Minute), day2, day2.Add(time.Minute)} {
 		err := s.AppendTask(TaskRecord{
 			TS: at, Event: EventRun, RunID: NewRunID(at),
-			Namespace: "default", Name: fmt.Sprintf("task-%d", i),
+			Namespace: "Default", Name: fmt.Sprintf("task-%d", i),
 			Trigger: TriggerCron, ExitCode: code(0), Status: StatusSuccess,
 		})
 		if err != nil {
@@ -194,7 +194,7 @@ func TestAppendThenQueryRoundTrip(t *testing.T) {
 		}
 	}
 
-	if got, err = s.RecentTasks(Query{Name: "default:task-2"}); err != nil || len(got) != 1 {
+	if got, err = s.RecentTasks(Query{Name: "Default:task-2"}); err != nil || len(got) != 1 {
 		t.Fatalf("namespaced name filter: got %d records, err %v", len(got), err)
 	}
 	if got, err = s.RecentTasks(Query{Limit: 2}); err != nil || len(got) != 2 {

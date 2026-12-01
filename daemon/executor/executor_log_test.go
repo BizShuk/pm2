@@ -140,7 +140,7 @@ func TestStartStreamsUnbufferedOutputInRealTime(t *testing.T) {
 	// "part1" has no trailing newline and must arrive BEFORE the process exits.
 	select {
 	case chunk := <-pub.chunks:
-		if chunk.ns != "default" || chunk.name != "streamer" || chunk.stream != "stdout" || chunk.data != "part1" {
+		if chunk.ns != "Default" || chunk.name != "streamer" || chunk.stream != "stdout" || chunk.data != "part1" {
 			t.Fatalf("unexpected first chunk: %+v", chunk)
 		}
 	case <-time.After(time.Second):

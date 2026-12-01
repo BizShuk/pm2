@@ -6,8 +6,8 @@ import (
 )
 
 func TestAppConfigDefaults(t *testing.T) {
-	if DefaultNamespace != "default" {
-		t.Fatalf("DefaultNamespace = %q, want default", DefaultNamespace)
+	if DefaultNamespace != "Default" {
+		t.Fatalf("DefaultNamespace = %q, want Default", DefaultNamespace)
 	}
 	if DefaultInstances != 1 {
 		t.Fatalf("DefaultInstances = %d, want 1", DefaultInstances)

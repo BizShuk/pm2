@@ -181,6 +181,9 @@ func (c *EcosystemConfig) postProcess(path string) error {
 		if err := process.ValidateTaskName(c.Apps[i].Name); err != nil {
 			return fmt.Errorf("invalid task in %s: %w", filepath.Base(path), err)
 		}
+		if err := process.ValidateNamespace(c.Apps[i].Namespace); err != nil {
+			return fmt.Errorf("invalid task %s in %s: %w", c.Apps[i].Name, filepath.Base(path), err)
+		}
 		keys[c.Apps[i].Namespace+":"+c.Apps[i].Name] = true
 	}
 
@@ -189,6 +192,9 @@ func (c *EcosystemConfig) postProcess(path string) error {
 		c.Workflows[i].ConfigFile = path
 		if err := process.ValidateTaskName(c.Workflows[i].Name); err != nil {
 			return fmt.Errorf("invalid task in %s: %w", filepath.Base(path), err)
+		}
+		if err := process.ValidateNamespace(c.Workflows[i].Namespace); err != nil {
+			return fmt.Errorf("invalid task %s in %s: %w", c.Workflows[i].Name, filepath.Base(path), err)
 		}
 		if keys[c.Workflows[i].Key()] {
 			return fmt.Errorf("invalid task in %s: %s is declared twice", filepath.Base(path), c.Workflows[i].Key())

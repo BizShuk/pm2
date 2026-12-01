@@ -702,7 +702,7 @@ still ignores keys pm2 does not know at all, as it always has.)
 | Field | Type | Script task | Task with subtasks | Subtask |
 | --- | --- | --- | --- | --- |
 | `name` | string | required; `<Purpose> - <Frequency>` | required; `<Purpose> - <Frequency>` | default `subtask-N`; unique among siblings |
-| `namespace` | string | default `"default"` | default `"default"` | ✗ (the task's) |
+| `namespace` | string | default `"Default"` (Capital Case) | default `"Default"` (Capital Case) | ✗ (the task's) |
 | `script` | string | required | ✗ | required unless `subtasks` |
 | `subtasks` | []subtask | — (its presence makes the other kind) | required, ≥ 1 | makes it a group; excludes `script` |
 | `args` | []string | `[]` | ✗ | script subtask only |
@@ -735,7 +735,7 @@ module.exports = {
         { name: "Api - Always", script: "./bin/api" },
         {
             name: "Nightly - Daily",        // required
-            namespace: "ci",                // default "default"
+            namespace: "CI",                // default "Default", Capital Case
             cron: "0 2 * * *",              // optional schedule
             timeout: "30m",                 // default ceiling per subtask
             env: { CI: "1" },

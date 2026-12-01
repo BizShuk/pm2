@@ -68,7 +68,7 @@ func TestBaseEnvSnapshotReachesProcess(t *testing.T) {
 	// Bash expands $MARKER in the env; redirect to outPath via shell.
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "envcheck",
 			Script:    "echo",
 			Args:      []string{`$` + marker + ` > ` + outPath},
@@ -110,7 +110,7 @@ func TestBaseEnvSurvivesRestartAndResurrect(t *testing.T) {
 	pm := newTestPM(t, testDir)
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "persistcheck",
 			Script:    "sleep",
 			Args:      []string{"30"},
@@ -123,7 +123,7 @@ func TestBaseEnvSurvivesRestartAndResurrect(t *testing.T) {
 	}
 
 	// 1. Stored on the running process.
-	info, ok := pm.reg.SnapshotOne("default:persistcheck")
+	info, ok := pm.reg.SnapshotOne("Default:persistcheck")
 	if !ok || !envHas(info.BaseEnv, marker, want) {
 		t.Fatalf("BaseEnv not stored on ProcessInfo")
 	}
@@ -132,7 +132,7 @@ func TestBaseEnvSurvivesRestartAndResurrect(t *testing.T) {
 	if err := pm.RestartByName("persistcheck"); err != nil {
 		t.Fatalf("restart failed: %v", err)
 	}
-	info, ok = pm.reg.SnapshotOne("default:persistcheck")
+	info, ok = pm.reg.SnapshotOne("Default:persistcheck")
 	if !ok || !envHas(info.BaseEnv, marker, want) {
 		t.Fatalf("BaseEnv lost after restart")
 	}
@@ -147,7 +147,7 @@ func TestBaseEnvSurvivesRestartAndResurrect(t *testing.T) {
 	if err := pm2.Resurrect(); err != nil {
 		t.Fatalf("resurrect failed: %v", err)
 	}
-	info2, ok2 := pm2.reg.SnapshotOne("default:persistcheck")
+	info2, ok2 := pm2.reg.SnapshotOne("Default:persistcheck")
 	if !ok2 || !envHas(info2.BaseEnv, marker, want) {
 		t.Fatalf("BaseEnv lost across save/resurrect")
 	}
@@ -175,9 +175,9 @@ func pauseState(pm *ProcessManager, key string) (status process.Status, paused, 
 
 func TestFindProcesses(t *testing.T) {
 	pm := newTestPM(t, testDir(t))
-	pm.reg.Add("default:appA", &ManagedProcess{
+	pm.reg.Add("Default:appA", &ManagedProcess{
 		Info: process.ProcessInfo{
-			AppConfig: process.AppConfig{Name: "appA", Namespace: "default"},
+			AppConfig: process.AppConfig{Name: "appA", Namespace: "Default"},
 			ID:        0,
 		},
 	})
@@ -193,9 +193,9 @@ func TestFindProcesses(t *testing.T) {
 			ID:        2,
 		},
 	})
-	pm.reg.Add("default:appB", &ManagedProcess{
+	pm.reg.Add("Default:appB", &ManagedProcess{
 		Info: process.ProcessInfo{
-			AppConfig: process.AppConfig{Name: "appB", Namespace: "default"},
+			AppConfig: process.AppConfig{Name: "appB", Namespace: "Default"},
 			ID:        3,
 		},
 	})
@@ -235,11 +235,11 @@ func TestWatchStateInheritance(t *testing.T) {
 	testDir := testDir(t)
 	pm := newTestPM(t, testDir)
 
-	pm.reg.Add("default:watch-app", &ManagedProcess{
+	pm.reg.Add("Default:watch-app", &ManagedProcess{
 		Info: process.ProcessInfo{
 			AppConfig: process.AppConfig{
 				Name:      "watch-app",
-				Namespace: "default",
+				Namespace: "Default",
 				Watch:     true,
 				Script:    "test.js",
 			},
@@ -272,11 +272,11 @@ func TestVersionStateInheritance(t *testing.T) {
 	testDir := testDir(t)
 	pm := newTestPM(t, testDir)
 
-	pm.reg.Add("default:version-app", &ManagedProcess{
+	pm.reg.Add("Default:version-app", &ManagedProcess{
 		Info: process.ProcessInfo{
 			AppConfig: process.AppConfig{
 				Name:      "version-app",
-				Namespace: "default",
+				Namespace: "Default",
 				Version:   "1.2.3",
 				Script:    "test.js",
 			},
@@ -317,7 +317,7 @@ func TestCWDInjectedAsPWD(t *testing.T) {
 	// Bash expands $PWD in the env; redirect to outPath via shell.
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "pwdcheck",
 			Script:    "echo",
 			Args:      []string{"$PWD > " + outPath},
@@ -355,7 +355,7 @@ func TestStartAppReportsEffectiveExecutionCWD(t *testing.T) {
 	outPath := filepath.Join(testDir, "effective-cwd.out")
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "effective-cwd",
 			Script:    "pwd",
 			Args:      []string{"> " + outPath},
@@ -395,7 +395,7 @@ func TestKillAllStopsEveryProcess(t *testing.T) {
 	for _, name := range []string{"a", "b", "c"} {
 		req := &model.AppStartReq{
 			AppConfig: process.AppConfig{
-				Namespace: "default",
+				Namespace: "Default",
 				Name:      name,
 				Script:    "/bin/sh",
 				Args:      []string{"-c", "sleep 30"},
@@ -444,11 +444,11 @@ func TestConfigFileReplacement(t *testing.T) {
 
 	scriptFile := "/bin/echo"
 
-	pm.reg.Add("default:agentmemory", &ManagedProcess{
+	pm.reg.Add("Default:agentmemory", &ManagedProcess{
 		Info: process.ProcessInfo{
 			AppConfig: process.AppConfig{
 				Name:       "agentmemory",
-				Namespace:  "default",
+				Namespace:  "Default",
 				Script:     scriptFile,
 				ConfigFile: "/path/to/ecosystem.config.js",
 			},
@@ -473,7 +473,7 @@ func TestConfigFileReplacement(t *testing.T) {
 	}
 
 	// 檢查舊的 key 是否被刪除，且新的 key 存在，且 ID 繼承為 42
-	if _, ok := pm.reg.Get("default:agentmemory"); ok {
+	if _, ok := pm.reg.Get("Default:agentmemory"); ok {
 		t.Errorf("Old process 'default:agentmemory' should have been deleted")
 	}
 
@@ -497,7 +497,7 @@ func TestDeleteDuringRestartSleep(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace:   "default",
+			Namespace:   "Default",
 			Name:        "fail-app",
 			Script:      "/usr/bin/false",
 			MaxRestarts: 5,
@@ -514,7 +514,7 @@ func TestDeleteDuringRestartSleep(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	// Existence check + status read via a single snapshot value copy.
-	info, exists := pm.reg.SnapshotOne("default:fail-app")
+	info, exists := pm.reg.SnapshotOne("Default:fail-app")
 	if !exists {
 		t.Fatalf("Process fail-app was not registered")
 	}
@@ -534,7 +534,7 @@ func TestDeleteDuringRestartSleep(t *testing.T) {
 	time.Sleep(600 * time.Millisecond)
 
 	// Check if it got back
-	if _, exists := pm.reg.Get("default:fail-app"); exists {
+	if _, exists := pm.reg.Get("Default:fail-app"); exists {
 		t.Errorf("Deleted process got back after restart sleep!")
 	}
 }
@@ -543,11 +543,11 @@ func TestRestartsInheritance(t *testing.T) {
 	testDir := testDir(t)
 	pm := newTestPM(t, testDir)
 
-	pm.reg.Add("default:appA", &ManagedProcess{
+	pm.reg.Add("Default:appA", &ManagedProcess{
 		Info: process.ProcessInfo{
 			AppConfig: process.AppConfig{
 				Name:      "appA",
-				Namespace: "default",
+				Namespace: "Default",
 				Script:    "/bin/echo",
 			},
 			ID:       1,
@@ -557,7 +557,7 @@ func TestRestartsInheritance(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "appA",
 			Script:    "/bin/echo",
 			Instances: 1,
@@ -569,7 +569,7 @@ func TestRestartsInheritance(t *testing.T) {
 		t.Fatalf("Failed to start app: %v", err)
 	}
 
-	info, exists := pm.reg.SnapshotOne("default:appA")
+	info, exists := pm.reg.SnapshotOne("Default:appA")
 	if !exists {
 		t.Fatalf("Process appA was not registered")
 	}
@@ -585,7 +585,7 @@ func TestStartAppLogsIntoTheSharedTaskLogDir(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "Log Path Check",
 			Script:    "/bin/sh",
 			Args:      []string{"-c", "sleep 1"},
@@ -655,7 +655,7 @@ func TestSaveConcurrentWithMapMutation(t *testing.T) {
 			default:
 			}
 			name := fmt.Sprintf("app-%d", n%8)
-			key := "default:" + name
+			key := "Default:" + name
 
 			if _, ok := pm.reg.Get(key); ok {
 				pm.reg.UpdateInfo(key, func(mp *ManagedProcess) {
@@ -665,7 +665,7 @@ func TestSaveConcurrentWithMapMutation(t *testing.T) {
 				pm.reg.Add(key, &ManagedProcess{
 					Info: process.ProcessInfo{
 						AppConfig: process.AppConfig{
-							Namespace: "default",
+							Namespace: "Default",
 							Name:      name,
 							Script:    "sleep",
 							Version:   fmt.Sprintf("v%d", n),
@@ -765,11 +765,11 @@ func TestRefreshMetricsDoesNotBlockRPC(t *testing.T) {
 	// stub never invokes a real `ps`.
 	const N = 5
 	for i := 0; i < N; i++ {
-		key := fmt.Sprintf("default:metric-%d", i)
+		key := fmt.Sprintf("Default:metric-%d", i)
 		pm.reg.Add(key, &ManagedProcess{
 			Info: process.ProcessInfo{
 				AppConfig: process.AppConfig{
-					Namespace: "default",
+					Namespace: "Default",
 					Name:      fmt.Sprintf("metric-%d", i),
 				},
 				ID:     i,
@@ -810,7 +810,7 @@ func TestRefreshMetricsDoesNotBlockRPC(t *testing.T) {
 	// Phase 3 must have written the stub's (42.0, 4096) sample to every
 	// process whose PID still matches the snapshot.
 	for i := 0; i < N; i++ {
-		key := fmt.Sprintf("default:metric-%d", i)
+		key := fmt.Sprintf("Default:metric-%d", i)
 		info, ok := pm.reg.SnapshotOne(key)
 		if !ok {
 			t.Fatalf("%s missing from processes map", key)
@@ -844,7 +844,7 @@ func TestRefreshMetricsSkipsRestartedProcess(t *testing.T) {
 	var capturedPID int
 	executor.GetProcessMetrics = func(pid int) (float64, uint64) {
 		capturedPID = pid
-		const key = "default:lonely"
+		const key = "Default:lonely"
 		pm.reg.UpdateInfo(key, func(mp *ManagedProcess) {
 			mp.Info.PID = 5678 // simulate restart while ps is in flight
 		})
@@ -852,11 +852,11 @@ func TestRefreshMetricsSkipsRestartedProcess(t *testing.T) {
 	}
 
 	// Seed one process with PID = 1234.
-	const key = "default:lonely"
+	const key = "Default:lonely"
 	pm.reg.Add(key, &ManagedProcess{
 		Info: process.ProcessInfo{
 			AppConfig: process.AppConfig{
-				Namespace: "default",
+				Namespace: "Default",
 				Name:      "lonely",
 			},
 			ID:     1,
@@ -912,11 +912,11 @@ func TestRefreshMetricsParallelSpeedup(t *testing.T) {
 	}
 
 	for i := 0; i < N; i++ {
-		key := fmt.Sprintf("default:speed-%d", i)
+		key := fmt.Sprintf("Default:speed-%d", i)
 		pm.reg.Add(key, &ManagedProcess{
 			Info: process.ProcessInfo{
 				AppConfig: process.AppConfig{
-					Namespace: "default",
+					Namespace: "Default",
 					Name:      fmt.Sprintf("speed-%d", i),
 				},
 				ID:     i,
@@ -948,7 +948,7 @@ func TestRefreshMetricsParallelSpeedup(t *testing.T) {
 	// Verify writeback happened correctly under parallel load — no
 	// sample lost, no cross-contamination between goroutines.
 	for i := 0; i < N; i++ {
-		key := fmt.Sprintf("default:speed-%d", i)
+		key := fmt.Sprintf("Default:speed-%d", i)
 		info, ok := pm.reg.SnapshotOne(key)
 		if !ok {
 			t.Fatalf("%s missing from processes map", key)
@@ -1000,7 +1000,7 @@ func TestHighConcurrencyStartup(t *testing.T) {
 			defer wg.Done()
 			req := &model.AppStartReq{
 				AppConfig: process.AppConfig{
-					Namespace: "default",
+					Namespace: "Default",
 					Name:      fmt.Sprintf("concurrent-%d", idx),
 					Script:    "/bin/sleep",
 					Args:      []string{"30"},
@@ -1067,7 +1067,7 @@ func TestProcessErroredExitNoRestart(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "errored-norestart",
 			Script:    "false",
 			Instances: 1,
@@ -1089,7 +1089,7 @@ func TestProcessErroredExitNoRestart(t *testing.T) {
 	)
 	deadline := time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
-		info, exists = pm.reg.SnapshotOne("default:errored-norestart")
+		info, exists = pm.reg.SnapshotOne("Default:errored-norestart")
 		if exists && info.Status == process.StatusErrored {
 			break
 		}
@@ -1126,7 +1126,7 @@ func TestProcessErroredExitAutoRestart(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "errored-autorestart",
 			// Bash script that sleeps 100 ms then exits 1. This gives a
 			// ~100 ms "new instance alive" window between restart cycles so
@@ -1144,7 +1144,7 @@ func TestProcessErroredExitAutoRestart(t *testing.T) {
 	defer pm.StopByName("errored-autorestart")
 
 	// Capture initial PID + ID via a value-copy snapshot.
-	info0, ok := pm.reg.SnapshotOne("default:errored-autorestart")
+	info0, ok := pm.reg.SnapshotOne("Default:errored-autorestart")
 	if !ok {
 		t.Fatalf("process not registered after start")
 	}
@@ -1169,7 +1169,7 @@ func TestProcessErroredExitAutoRestart(t *testing.T) {
 	)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		info2, exists2 = pm.reg.SnapshotOne("default:errored-autorestart")
+		info2, exists2 = pm.reg.SnapshotOne("Default:errored-autorestart")
 		if exists2 {
 			newPID = info2.PID
 			restarts = info2.Restarts
@@ -1214,7 +1214,7 @@ func TestProcessCleanExit(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace:   "default",
+			Namespace:   "Default",
 			Name:        "clean-exit",
 			Script:      "true",
 			Instances:   1,
@@ -1233,7 +1233,7 @@ func TestProcessCleanExit(t *testing.T) {
 	)
 	deadline := time.Now().Add(1 * time.Second)
 	for time.Now().Before(deadline) {
-		info, exists = pm.reg.SnapshotOne("default:clean-exit")
+		info, exists = pm.reg.SnapshotOne("Default:clean-exit")
 		if exists && info.PID == 0 {
 			break
 		}
@@ -1251,7 +1251,7 @@ func TestProcessCleanExit(t *testing.T) {
 	}
 	// Wait a bit longer to confirm no auto-restart fires.
 	time.Sleep(500 * time.Millisecond)
-	info, exists = pm.reg.SnapshotOne("default:clean-exit")
+	info, exists = pm.reg.SnapshotOne("Default:clean-exit")
 	if exists && info.Restarts != 0 {
 		t.Errorf("Restarts=%d, want 0 (clean exit must not trigger auto-restart)",
 			info.Restarts)
@@ -1280,7 +1280,7 @@ func TestCronRestartFiresReboot(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "cron-restart-app",
 			// Long-lived script so the test can observe the new PID
 			// in the window between restart cycles (otherwise `sleep`
@@ -1297,7 +1297,7 @@ func TestCronRestartFiresReboot(t *testing.T) {
 	defer pm.StopByName("cron-restart-app")
 
 	// Capture initial PID via a value-copy snapshot.
-	info0, ok := pm.reg.SnapshotOne("default:cron-restart-app")
+	info0, ok := pm.reg.SnapshotOne("Default:cron-restart-app")
 	if !ok {
 		t.Fatalf("process not registered after start")
 	}
@@ -1316,7 +1316,7 @@ func TestCronRestartFiresReboot(t *testing.T) {
 	)
 	deadline := time.Now().Add(2500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		info1, exists := pm.reg.SnapshotOne("default:cron-restart-app")
+		info1, exists := pm.reg.SnapshotOne("Default:cron-restart-app")
 		if exists {
 			pidAfter1 = info1.PID
 			seen1 = true
@@ -1344,7 +1344,7 @@ func TestCronRestartFiresReboot(t *testing.T) {
 	)
 	deadline = time.Now().Add(2500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		info2, exists := pm.reg.SnapshotOne("default:cron-restart-app")
+		info2, exists := pm.reg.SnapshotOne("Default:cron-restart-app")
 		if exists {
 			pidAfter2 = info2.PID
 			seen2 = true
@@ -1397,7 +1397,7 @@ func TestStopProcessKillsChildren(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "orphan-test",
 			Script:    scriptPath,
 			Instances: 1,
@@ -1468,7 +1468,7 @@ func TestCronNamespaceIsolation(t *testing.T) {
 
 	req1 := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace:   "default",
+			Namespace:   "Default",
 			Name:        "api",
 			Script:      "/bin/sleep",
 			Args:        []string{"60"},
@@ -1478,7 +1478,7 @@ func TestCronNamespaceIsolation(t *testing.T) {
 	if _, err := pm.StartApp(req1); err != nil {
 		t.Fatalf("start default:api: %v", err)
 	}
-	defer pm.StopByName("default:api")
+	defer pm.StopByName("Default:api")
 
 	if got := pm.scheduler.EntryCount(); got != 1 {
 		t.Errorf("after first start: scheduler has %d entries, want 1", got)
@@ -1517,7 +1517,7 @@ func TestPauseResumeCronTask(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "nightly",
 			Script:    "/bin/echo",
 			Args:      []string{"hi"},
@@ -1529,7 +1529,7 @@ func TestPauseResumeCronTask(t *testing.T) {
 	}
 
 	// A cron task boots idle (StatusStopped) with its schedule registered.
-	status, _, ok := pauseState(pm, "default:nightly")
+	status, _, ok := pauseState(pm, "Default:nightly")
 	if !ok {
 		t.Fatalf("nightly not registered after start")
 	}
@@ -1541,10 +1541,10 @@ func TestPauseResumeCronTask(t *testing.T) {
 	}
 
 	// Pause: schedule removed, status becomes paused.
-	if err := pm.PauseByName("default:nightly"); err != nil {
+	if err := pm.PauseByName("Default:nightly"); err != nil {
 		t.Fatalf("pauseByName: %v", err)
 	}
-	status, paused, ok := pauseState(pm, "default:nightly")
+	status, paused, ok := pauseState(pm, "Default:nightly")
 	if !ok {
 		t.Fatalf("nightly vanished after pause")
 	}
@@ -1559,10 +1559,10 @@ func TestPauseResumeCronTask(t *testing.T) {
 	}
 
 	// Resume: schedule re-registered, status back to idle stopped.
-	if err := pm.ResumeByName("default:nightly"); err != nil {
+	if err := pm.ResumeByName("Default:nightly"); err != nil {
 		t.Fatalf("resumeByName: %v", err)
 	}
-	status, paused, ok = pauseState(pm, "default:nightly")
+	status, paused, ok = pauseState(pm, "Default:nightly")
 	if !ok {
 		t.Fatalf("nightly vanished after resume")
 	}
@@ -1593,7 +1593,7 @@ func TestPausedCronTaskSurvivesResurrect(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "nightly-paused",
 			Script:    "/bin/echo",
 			Args:      []string{"hi"},
@@ -1608,7 +1608,7 @@ func TestPausedCronTaskSurvivesResurrect(t *testing.T) {
 	}
 
 	// Pause the cron task — this is the state we expect to preserve.
-	if err := pm1.PauseByName("default:nightly-paused"); err != nil {
+	if err := pm1.PauseByName("Default:nightly-paused"); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 	if got := pm1.scheduler.EntryCount(); got != 0 {
@@ -1630,7 +1630,7 @@ func TestPausedCronTaskSurvivesResurrect(t *testing.T) {
 	// (Status, paused) pair is read atomically under the registry write
 	// lock via pauseState; there is no background goroutine writing the
 	// resurrected entry, but we keep the sanctioned read path.
-	status, paused, ok := pauseState(pm2, "default:nightly-paused")
+	status, paused, ok := pauseState(pm2, "Default:nightly-paused")
 	if !ok {
 		t.Fatalf("resurrect: process missing from registry")
 	}
@@ -1645,14 +1645,14 @@ func TestPausedCronTaskSurvivesResurrect(t *testing.T) {
 		t.Errorf("after resurrect: scheduler has %d entries, want 0 (cron must NOT fire)", got)
 	}
 
-	_ = pm2.StopByName("default:nightly-paused")
+	_ = pm2.StopByName("Default:nightly-paused")
 }
 
 func TestStartAppRegistersOptionalRequestAsPaused(t *testing.T) {
 	pm := newTestPM(t, testDir(t))
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "optional-worker",
 			Script:    "/bin/sleep",
 			Args:      []string{"60"},
@@ -1691,7 +1691,7 @@ func TestPauseResumeRunningProcess(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "worker",
 			Script:    "/bin/sh",
 			Args:      []string{"-c", "sleep 60"},
@@ -1701,9 +1701,9 @@ func TestPauseResumeRunningProcess(t *testing.T) {
 	if _, err := pm.StartApp(req); err != nil {
 		t.Fatalf("startApp: %v", err)
 	}
-	defer pm.StopByName("default:worker")
+	defer pm.StopByName("Default:worker")
 
-	if err := pm.PauseByName("default:worker"); err != nil {
+	if err := pm.PauseByName("Default:worker"); err != nil {
 		t.Fatalf("pauseByName: %v", err)
 	}
 	// Category B read: a live worker's onProcessExit goroutine runs in
@@ -1714,7 +1714,7 @@ func TestPauseResumeRunningProcess(t *testing.T) {
 		pausedStatus process.Status
 		pausedPID    int
 	)
-	pm.reg.UpdateInfo("default:worker", func(mp *ManagedProcess) {
+	pm.reg.UpdateInfo("Default:worker", func(mp *ManagedProcess) {
 		pausedStatus = mp.Info.Status
 		pausedPID = mp.Info.PID
 	})
@@ -1725,7 +1725,7 @@ func TestPauseResumeRunningProcess(t *testing.T) {
 		t.Errorf("after pause: PID=%d, want 0", pausedPID)
 	}
 
-	if err := pm.ResumeByName("default:worker"); err != nil {
+	if err := pm.ResumeByName("Default:worker"); err != nil {
 		t.Fatalf("resumeByName: %v", err)
 	}
 	// Same Category B race window after resume: the freshly-launched
@@ -1734,7 +1734,7 @@ func TestPauseResumeRunningProcess(t *testing.T) {
 		resumedStatus process.Status
 		resumedPID    int
 	)
-	pm.reg.UpdateInfo("default:worker", func(mp *ManagedProcess) {
+	pm.reg.UpdateInfo("Default:worker", func(mp *ManagedProcess) {
 		resumedStatus = mp.Info.Status
 		resumedPID = mp.Info.PID
 	})
@@ -1772,7 +1772,7 @@ func TestConcurrentRestartDoesNotRaceOnMpInfo(t *testing.T) {
 
 	req := &model.AppStartReq{
 		AppConfig: process.AppConfig{
-			Namespace:   "default",
+			Namespace:   "Default",
 			Name:        "race-restart",
 			Script:      "/bin/sleep",
 			Args:        []string{"60"},
@@ -1812,7 +1812,7 @@ func TestConcurrentRestartDoesNotRaceOnMpInfo(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < iterations; i++ {
-			info, ok := pm.reg.SnapshotOne("default:race-restart")
+			info, ok := pm.reg.SnapshotOne("Default:race-restart")
 			if ok {
 				_ = info.Namespace
 				_ = info.Name
@@ -1848,7 +1848,7 @@ func TestConcurrentRestartDoesNotRaceOnMpInfo(t *testing.T) {
 	}
 
 	// Sanity: process should still be in the registry.
-	if _, ok := pm.reg.Get("default:race-restart"); !ok {
+	if _, ok := pm.reg.Get("Default:race-restart"); !ok {
 		t.Errorf("race-restart vanished from registry after concurrent restarts")
 	}
 }

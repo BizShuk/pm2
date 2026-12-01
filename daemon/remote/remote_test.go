@@ -162,7 +162,7 @@ func TestHubConnectDirectSettingsPersistenceRPCAndLogStream(t *testing.T) {
 	}
 
 	// Live log stream over the same persistent socket.
-	sub, err := hub.SubscribeLogs("liva", model.LogSubscribeReq{Tasks: []string{"default:api"}})
+	sub, err := hub.SubscribeLogs("liva", model.LogSubscribeReq{Tasks: []string{"Default:api"}})
 	if err != nil {
 		t.Fatalf("SubscribeLogs: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestHubConnectDirectSettingsPersistenceRPCAndLogStream(t *testing.T) {
 		ch := handler.subCh
 		handler.mu.Unlock()
 		if ch != nil {
-			ch <- model.LogChunk{Task: "default:api", Name: "api", Stream: "stdout", Log: "hello from liva\n"}
+			ch <- model.LogChunk{Task: "Default:api", Name: "api", Stream: "stdout", Log: "hello from liva\n"}
 			break
 		}
 		if time.Now().After(deadline) {
@@ -185,7 +185,7 @@ func TestHubConnectDirectSettingsPersistenceRPCAndLogStream(t *testing.T) {
 
 	select {
 	case chunk := <-sub.Chunks():
-		if chunk.Log != "hello from liva\n" || chunk.Task != "default:api" {
+		if chunk.Log != "hello from liva\n" || chunk.Task != "Default:api" {
 			t.Fatalf("unexpected chunk: %+v", chunk)
 		}
 	case <-time.After(2 * time.Second):

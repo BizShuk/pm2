@@ -287,7 +287,7 @@ func (m *Model) reloadLogs() tea.Cmd {
 // the rebuild, the cursor stays on it; otherwise the cursor falls back
 // to "All".
 //
-// Empty namespaces are normalised to "default" so the chip strip matches
+// Empty namespaces are normalised to "Default" so the chip strip matches
 // the daemon's Normalize behaviour and tests don't end up with a blank
 // chip.
 func (m *Model) recomputeNamespaces() {

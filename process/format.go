@@ -96,7 +96,7 @@ func MemCell(p ProcessInfo) string {
 
 // NamespaceOrDefault mirrors the empty-string normalisation in
 // tui.Model.recomputeNamespaces — empty namespaces display
-// "default".
+// "Default".
 func NamespaceOrDefault(ns string) string {
 	if ns == "" {
 		return DefaultNamespace

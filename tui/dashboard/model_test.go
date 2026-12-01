@@ -33,7 +33,7 @@ func observationFixture() sysmon.Observation {
 					Ports:    []sysmon.Port{{PID: 2001, Protocol: "tcp", Address: "0.0.0.0", Port: 8080, State: "LISTEN"}},
 				},
 				{
-					ID: 2, Namespace: "default", Name: "backup", Status: "stopped",
+					ID: 2, Namespace: "Default", Name: "backup", Status: "stopped",
 					CPUPercent: 0, MemoryBytes: 0, TreeCPUPercent: 0, TreeMemoryBytes: 0,
 					Children: []sysmon.Proc{}, Ports: []sysmon.Port{},
 				},

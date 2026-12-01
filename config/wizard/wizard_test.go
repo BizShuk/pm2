@@ -32,7 +32,7 @@ func TestRenderEcosystemJSSingle(t *testing.T) {
 		Name:      "Api - Always",
 		Script:    "./bin/server",
 		Args:      []string{"--port", "8080"},
-		Namespace: "default",
+		Namespace: "Default",
 		Instances: 2,
 		Env:       map[string]string{"NODE_ENV": "production"},
 	}
@@ -47,7 +47,7 @@ func TestRenderEcosystemJSSingle(t *testing.T) {
 		`name: "Api - Always"`,
 		`script: "./bin/server"`,
 		`args: ["--port", "8080"]`,
-		`namespace: "default"`,
+		`namespace: "Default"`,
 		"instances: 2",
 		"env: {",
 		`"NODE_ENV": "production"`,
@@ -128,7 +128,7 @@ func TestRenderEcosystemJSON(t *testing.T) {
 		Name:      "Worker - Always",
 		Script:    "worker.js",
 		Args:      []string{"--q"},
-		Namespace: "jobs",
+		Namespace: "Test_Jobs",
 		Instances: 3,
 		Watch:     true,
 		Env:       map[string]string{"FOO": "bar"},
@@ -148,7 +148,7 @@ func TestRenderEcosystemJSON(t *testing.T) {
 	}
 	got := cfg.Apps[0]
 	if got.Name != "Worker - Always" || got.Script != "worker.js" || got.Instances != 3 ||
-		!got.Watch || got.Env["FOO"] != "bar" || got.Namespace != "jobs" {
+		!got.Watch || got.Env["FOO"] != "bar" || got.Namespace != "Test_Jobs" {
 		t.Errorf("Round-trip mismatch: got %+v", got)
 	}
 }
@@ -191,14 +191,14 @@ func TestRenderRoundTrip(t *testing.T) {
 		{
 			name: "single",
 			apps: []process.AppConfig{
-				{Name: "Api - Always", Script: "./server.js", Instances: 1, Namespace: "default"},
+				{Name: "Api - Always", Script: "./server.js", Instances: 1, Namespace: "Default"},
 			},
 		},
 		{
 			name: "multi",
 			apps: []process.AppConfig{
-				{Name: "Api - Always", Script: "./a.js", Instances: 2, Namespace: "default", Watch: true},
-				{Name: "Worker - Always", Script: "./b.js", Instances: 1, Namespace: "jobs",
+				{Name: "Api - Always", Script: "./a.js", Instances: 2, Namespace: "Default", Watch: true},
+				{Name: "Worker - Always", Script: "./b.js", Instances: 1, Namespace: "Test_Jobs",
 					Env: map[string]string{"K": "V"}},
 			},
 		},

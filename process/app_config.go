@@ -14,7 +14,7 @@ import (
 // JSON tags here are the wire / file contract; do not rename or reorder
 // without an explicit migration plan.
 type AppConfig struct {
-	Namespace   string            `json:"namespace"`    // Default: "default"
+	Namespace   string            `json:"namespace"`    // Default: "Default"; Capital Case (ValidateNamespace)
 	Name        string            `json:"name"`         // Default: script filename
 	Script      string            `json:"script"`       // Required
 	Args        []string          `json:"args"`         // Default: []

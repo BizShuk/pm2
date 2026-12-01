@@ -50,7 +50,7 @@ func TestDaemonStreamsLiveServiceLogsOverHTTP(t *testing.T) {
 	}
 
 	req := &model.AppStartReq{AppConfig: process.AppConfig{
-		Namespace:  "default",
+		Namespace:  "Default",
 		Name:       "live-svc",
 		Script:     `printf 'chunk-no-nl'; sleep 0.1; printf 'chunk-err\n' >&2; sleep 0.15`,
 		ConfigFile: filepath.Join(dir, "ecosystem.config.js"),
@@ -66,7 +66,7 @@ func TestDaemonStreamsLiveServiceLogsOverHTTP(t *testing.T) {
 		line := sc.Text()
 		if strings.Contains(line, `"stream":"stdout"`) &&
 			strings.Contains(line, `"log":"chunk-no-nl"`) &&
-			strings.Contains(line, `"task":"default:live-svc"`) &&
+			strings.Contains(line, `"task":"Default:live-svc"`) &&
 			strings.Contains(line, `"status":"online"`) &&
 			strings.Contains(line, `"date":"`) {
 			sawStdout = true

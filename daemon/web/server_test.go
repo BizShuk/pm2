@@ -137,7 +137,7 @@ func TestTasksStableOrder(t *testing.T) {
 func TestTaskViewOmitsEnv(t *testing.T) {
 	backend := &stubBackend{tasks: []process.ProcessInfo{{
 		AppConfig: process.AppConfig{
-			Namespace: "default",
+			Namespace: "Default",
 			Name:      "api",
 			Script:    "./bin/api",
 			Env:       map[string]string{"DATABASE_PASSWORD": "hunter2"},

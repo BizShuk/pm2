@@ -12,7 +12,7 @@ func TestRenderLogBrowserTreeExplorer(t *testing.T) {
 		Width:      80,
 		Height:     12,
 		Breadcrumb: []string{"log files"},
-		Items:      []string{"[1] ▸ default:api", "[2] ▾ default:worker", "    🔶 daemon.log"},
+		Items:      []string{"[1] ▸ Default:api", "[2] ▾ Default:worker", "    🔶 daemon.log"},
 		Selected:   1,
 	})
 
@@ -21,8 +21,8 @@ func TestRenderLogBrowserTreeExplorer(t *testing.T) {
 		"log files",
 		"TREE",
 		"LOG",
-		"default:api",
-		"default:worker",
+		"Default:api",
+		"Default:worker",
 		"daemon.log",
 		"Select a log file and press Enter",
 		"navigate",
@@ -47,7 +47,7 @@ func TestRenderLogBrowserTreeFileShowsDeleteHint(t *testing.T) {
 		Width:      100,
 		Height:     12,
 		Breadcrumb: []string{"log files"},
-		Items:      []string{"▾ default:worker", "    daemon.log"},
+		Items:      []string{"▾ Default:worker", "    daemon.log"},
 		Selected:   1,
 		CanDelete:  true,
 	})
@@ -64,7 +64,7 @@ func TestRenderLogBrowserViewerShowsVisibleCursor(t *testing.T) {
 		Width:      60,
 		Height:     8,
 		Breadcrumb: []string{"applications", "worker", "daemon.log"},
-		Items:      []string{"[7] ▾ default:worker", "    🔶 daemon.log"},
+		Items:      []string{"[7] ▾ Default:worker", "    🔶 daemon.log"},
 		Selected:   1,
 		Lines:      []string{"line 0", "line 1", "line 2", "line 3", "line 4"},
 		LineCursor: 4,
@@ -72,7 +72,7 @@ func TestRenderLogBrowserViewerShowsVisibleCursor(t *testing.T) {
 		Viewer:     true,
 	})
 
-	if !strings.Contains(output, "default:worker") {
+	if !strings.Contains(output, "Default:worker") {
 		t.Fatalf("focused Viewer no longer shows Tree pane: %q", output)
 	}
 	if !strings.Contains(output, "line 4") {

@@ -360,7 +360,7 @@ func TestInstallEndToEnd(t *testing.T) {
 	if !strings.Contains(got, wantName) {
 		t.Errorf("missing %q:\n%s", wantName, got)
 	}
-	if !strings.Contains(got, `namespace: "planner"`) {
+	if !strings.Contains(got, `namespace: "Planner"`) {
 		t.Errorf("missing planner namespace:\n%s", got)
 	}
 	// CWD on macOS may resolve /var → /private/var, so we use
@@ -499,7 +499,7 @@ func TestWizardEndToEndWorkflow(t *testing.T) {
 		"2",         // optional → no
 		"n",         // add another app? → no
 		"y",         // add a task with subtasks? → yes
-		"ci",        // namespace
+		"Test_CI",   // namespace
 		"nightly",   // purpose
 		"0 3 * * *", // cron
 		"",          // timeout
@@ -542,7 +542,7 @@ func TestWizardEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("expected 1 workflow, got %d\n%s", len(cfg.Workflows), got)
 	}
 	wf := cfg.Workflows[0]
-	if wf.Key() != "ci:Nightly - Daily" || wf.Cron != "0 3 * * *" {
+	if wf.Key() != "Test_CI:Nightly - Daily" || wf.Cron != "0 3 * * *" {
 		t.Errorf("task = %q cron %q, want ci:Nightly - Daily at 0 3 * * *", wf.Key(), wf.Cron)
 	}
 	if len(wf.Stages) != 2 || wf.Stages[1].Name != "ship" {

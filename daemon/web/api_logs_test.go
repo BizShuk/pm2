@@ -70,7 +70,7 @@ func TestLogStreamSSEUnbufferedRealTime(t *testing.T) {
 	backend := &streamBackend{
 		stubBackend: stubBackend{
 			tasks: []process.ProcessInfo{{
-				AppConfig: process.AppConfig{Namespace: "default", Name: "api"},
+				AppConfig: process.AppConfig{Namespace: "Default", Name: "api"},
 				ID:        1,
 				Status:    process.StatusOnline,
 			}},
@@ -127,8 +127,8 @@ func TestLogStreamSSEUnbufferedRealTime(t *testing.T) {
 	backend.publish(LogChunk{
 		Seq:       1,
 		Date:      time.Now(),
-		Task:      "default:api",
-		Namespace: "default",
+		Task:      "Default:api",
+		Namespace: "Default",
 		Name:      "api",
 		Stream:    "stdout",
 		Log:       "partial-without-newline",
@@ -146,7 +146,7 @@ func TestLogStreamSSEUnbufferedRealTime(t *testing.T) {
 			}
 			dataLine := readLine()
 			for _, want := range []string{
-				`"task":"default:api"`,
+				`"task":"Default:api"`,
 				`"name":"api"`,
 				`"status":"online"`,
 				`"log":"partial-without-newline"`,
@@ -265,7 +265,7 @@ func TestLogStreamTailReplayAndSnapshot(t *testing.T) {
 		stubBackend: stubBackend{
 			tasks: []process.ProcessInfo{{
 				AppConfig: process.AppConfig{
-					Namespace: "default",
+					Namespace: "Default",
 					Name:      "api",
 					Env:       map[string]string{"SECRET": "must-not-appear"},
 					BaseEnv:   []string{"TOKEN=must-not-appear"},
@@ -326,7 +326,7 @@ func TestLogStreamTailReplayAndSnapshot(t *testing.T) {
 	}
 
 	backend.publish(LogChunk{
-		Seq: 10, Date: time.Now(), Task: "default:api", Namespace: "default", Name: "api", Stream: "stdout", Log: "live four\n",
+		Seq: 10, Date: time.Now(), Task: "Default:api", Namespace: "Default", Name: "api", Stream: "stdout", Log: "live four\n",
 	})
 	if !sc.Scan() {
 		t.Fatalf("missing live line: %v", sc.Err())

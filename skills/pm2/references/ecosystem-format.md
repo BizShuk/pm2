@@ -25,7 +25,7 @@ one-line explanation.
 | Field          | Type     | Default                           | Description                                           |
 | -------------- | -------- | --------------------------------- | ----------------------------------------------------- |
 | `name`         | string   | script filename without extension | Process name shown in `pm2 list`                      |
-| `namespace`    | string   | `"default"`                       | Group label for organising processes                  |
+| `namespace`    | string   | `"Default"` (Capital Case)                       | Group label for organising processes                  |
 | `script`       | string   | —                                 | Path or `$PATH`-resolvable command (required)         |
 | `args`         | string[] | `[]`                              | Arguments passed to the script                        |
 | `instances`    | int      | `1`                               | Number of process copies to spawn                     |
@@ -103,7 +103,7 @@ Relative paths resolve against the ecosystem config file's directory, not the CW
     name: "System Planner - Hourly",
     script: "agy",
     args: ["--add-dir", "/Users/me/projects/example", "-p", "run /system-planner for current workspace"],
-    namespace: "planner",
+    namespace: "Planner",
     instances: 1,
     cron: "10 0-9 * * *",
     watch: false
@@ -182,7 +182,7 @@ Background services that accept subcommands. Grouped under the `Agent` namespace
     name: "Gosdk System Planner - Hourly",
     script: "agy",
     args: ["--add-dir", "/Users/shuk/projects/tmp/gosdk", "-p", "'run /system-planner'"],
-    namespace: "planner",
+    namespace: "Planner",
     cwd: "/Users/shuk/projects/tmp/gosdk",
     instances: 1,
     cron: "40 0-9 * * *"
@@ -233,7 +233,7 @@ so it is never silently ignored.
 | Field | Script task | Task with subtasks | Subtask |
 | --- | --- | --- | --- |
 | `name` | required; `<Purpose> - <Frequency>` | required; `<Purpose> - <Frequency>` | default `subtask-N`; unique among siblings |
-| `namespace` | default `"default"` | default `"default"` | ✗ |
+| `namespace` | default `"Default"` (Capital Case) | default `"Default"` (Capital Case) | ✗ |
 | `script` | required | ✗ | required unless `subtasks` |
 | `subtasks` | — (makes it the other kind) | required, ≥ 1 | makes it a group; excludes `script` |
 | `args` | `[]` | ✗ | script subtask only |
@@ -329,7 +329,7 @@ module.exports = {
         //            └───────────────┘      → a failure inside test does not block ship
         {
             name: "Nightly Build - Daily",
-            namespace: "ci",
+            namespace: "CI",
             cron: "0 2 * * *",
             timeout: "30m",
             env: { CI: "1" },

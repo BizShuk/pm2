@@ -52,7 +52,7 @@ func (m *multiHostBackend) ResolveHost(host string) (Backend, HistoryReader, err
 func TestWebHostSwitching(t *testing.T) {
 	local := &stubBackend{
 		status: process.DaemonInfo{PID: 100, Hostname: "mac-server", Version: "1.0.0", ProcessCount: 1},
-		tasks:  []process.ProcessInfo{{ID: 1, AppConfig: process.AppConfig{Namespace: "default", Name: "local-app"}, Status: process.StatusOnline}},
+		tasks:  []process.ProcessInfo{{ID: 1, AppConfig: process.AppConfig{Namespace: "Default", Name: "local-app"}, Status: process.StatusOnline}},
 	}
 	liva := &stubBackend{
 		status: process.DaemonInfo{PID: 200, Hostname: "liva", Version: "1.0.0", ProcessCount: 1},
