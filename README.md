@@ -857,7 +857,15 @@ or env `ALERTMANAGER_URL`), e.g.
 `PM2TaskFailed{service, host, task}` with the reason and log tail; the task's
 next `success` resolves it, otherwise it expires after 24 h. The Slack
 notification above is independent: with both configured, a failure reaches
-Slack twice. Both URLs are read when the daemon starts.
+Slack twice.
+
+**Failed-run log** — set `loki_url` (`pm2 config --update loki_url=...`, or env
+`LOKI_URL`), e.g. `https://loki.local:3100`. Every `failed` task or subtask
+pushes one line to stream `{service="pm2", host, event="task_failed"}` with
+`task`, `reason`, `exit_code`, `run_id`, and `log` (stdout + stderr tail) as
+JSON fields. The `失敗紀錄 (Failed runs)` table on `pm2 · Overview` lists them
+as host / task / time / log. Only failures are pushed; task output stays in its
+log files. All three URLs are read when the daemon starts.
 
 ---
 

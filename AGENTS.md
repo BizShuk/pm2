@@ -52,7 +52,8 @@ Import direction (no cycles):
   `daemon/wfengine` emit on, and the `Commands` type `process` and
   `workflow` carry — so it must import neither
 - `hook/metrics` -> `hook` + OTel SDK; `hook/alertmanager` -> `hook`;
-  `hook/shell` -> `hook`, `daemon/executor`. `daemon` imports all three
+  `hook/loki` -> `hook`;
+  `hook/shell` -> `hook`, `daemon/executor`. `daemon` imports all four
   (`hooks_start.go`); none of them imports `daemon` — what they need from
   it is an interface they declare (`metrics.Source`, `shell.Lookup`)
 - `process`, `workflow` -> `hook` (for `hook.Commands` only)
@@ -349,6 +350,7 @@ pm2/
 │   ├── metrics/              OTLP push: task_* (SRE names) + pm2_*;
 │   │                         gauges read a Source at export time
 │   ├── alertmanager/         failed -> PM2TaskFailed alert, success resolves
+│   ├── loki/                 failed -> one Loki line (host, task, log tail)
 │   └── shell/                runs `hooks:` commands; unsupervised, 30 s cap
 ├── config/dashboard/pm2/overview.json   `pm2 · Overview` (inf grafana push)
 ├── plans/
@@ -934,7 +936,8 @@ Boundaries:
 - **Handlers never call back into the registry.** What they need is an
   interface the daemon implements (`MetricsSnapshot`, `HookTarget`),
   read through `SnapshotOne` / `Snapshot` like any other reader.
-- **Each handler is optional.** `metrics_url` / `alertmanager_url` empty
+- **Each handler is optional.** `metrics_url` / `alertmanager_url` /
+  `loki_url` empty
   leave that handler out; the shell handler is always registered and
   does nothing for a task without `hooks:`. A pm2-owned key rather than
   gosdk's `OTLP_METRIC_URL`: gosdk defaults that one to localhost, so a

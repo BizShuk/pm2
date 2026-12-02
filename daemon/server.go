@@ -43,9 +43,11 @@ type Server struct {
 
 	// MetricsURL is the OTLP HTTP metrics endpoint; empty disables the
 	// metrics push. AlertmanagerURL is Alertmanager's base URL; empty
-	// disables the task-failure alert.
+	// disables the task-failure alert. LokiURL is Loki's base URL; empty
+	// disables the failed-run log line.
 	MetricsURL      string
 	AlertmanagerURL string
+	LokiURL         string
 
 	web    webState
 	remote remoteState

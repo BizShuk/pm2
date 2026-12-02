@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bizshuk/pm2/hook/alertmanager"
+	"github.com/bizshuk/pm2/hook/loki"
 	"github.com/bizshuk/pm2/hook/metrics"
 	"github.com/bizshuk/pm2/hook/shell"
 	"github.com/bizshuk/pm2/model"
@@ -51,6 +52,11 @@ func (s *Server) startHooks() {
 	if s.AlertmanagerURL != "" {
 		bus.Register(alertmanager.New(s.AlertmanagerURL, ServiceName))
 		slog.Info("alertmanager hook enabled", "url", s.AlertmanagerURL, "service", ServiceName, "host", host)
+	}
+
+	if s.LokiURL != "" {
+		bus.Register(loki.New(s.LokiURL, ServiceName))
+		slog.Info("loki hook enabled", "url", s.LokiURL, "service", ServiceName, "host", host)
 	}
 }
 
