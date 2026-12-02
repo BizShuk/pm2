@@ -325,8 +325,8 @@ Alertmanager 一則). 要避免時把其中一個的設定留空: `ALERTMANAGER_
 `未驗證` (都需要部署或憑證, 留給 §11.3):
 
 - P5 / P6 完成條件: `/d/pm2-overview` 三個 row 有資料, Grafana 列出 `pm2` group 四條未暫停的規則.
-- ~~VM 收到 OTLP 後的 series 名稱~~ 已驗證 (2026-12-02, mac-server): 原名保留 (`task_last_success_timestamp_seconds`, `task_running`, `pm2_tasks` ...), histogram 轉成 `_bucket` / `_sum` / `_count`. endpoint 必須是 `https://`; `http://` 會被 VM 的 TLS listener reset.
-- `alertmanager_url` 目前無法使用: Alertmanager 只綁 liva 的 `127.0.0.1:9093` (TLS), `alertmanager.local` 在 LAN 與 liva 都解析不到; liva 也沒有跑 Go 版 pm2. `PM2TaskFailed` 直推要等 Alertmanager 上 LAN (services.conf + aliases.conf + ports), 在那之前失敗告警只走 Grafana 規則.
+- ~~VM 收到 OTLP 後的 series 名稱~~ 已驗證 (2026-12-02, mac-server): 原名保留 (`task_last_success_timestamp_seconds`, `task_running`, `pm2_tasks` ...), histogram 轉成 `_bucket` / `_sum` / `_count`. endpoint 必須是 `https://`; `http://` 會被 VM 的 TLS listener reset. liva 上另有一關: binary 以 `CGO_ENABLED=0` 建置, 純 Go resolver 不走 nss `mdns4_minimal`, `victoriametrics.local` 解析失敗 (`lookup ... on 127.0.0.53:53: server misbehaving`); 需在 liva `/etc/hosts` 補 `192.168.1.200 victoriametrics.local` (同既有的 `mysql.local`).
+- `alertmanager_url` 目前無法使用: Alertmanager 只綁 liva 的 `127.0.0.1:9093` (TLS), `alertmanager.local` 在 LAN 與 liva 都解析不到. `PM2TaskFailed` 直推要等 Alertmanager 上 LAN (services.conf + aliases.conf + ports), 在那之前失敗告警只走 Grafana 規則.
 - §9 的 Slack 端到端 (`PM2TaskFailed` 出現在 #grafana, 成功後 resolved).
 - §9 的 `ServiceDown{host=...}` / `PM2TaskCrashLoop` / `PM2TaskErrored` 實際觸發.
 
