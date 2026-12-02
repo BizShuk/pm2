@@ -122,7 +122,7 @@ wizard 的 `renderedApp` / `renderedWorkflow` 逐欄投影時補上它.
 ### 4.1 傳輸
 
 - 用 gosdk `metric.InitMeterProvider` + `metric.Meter("pm2")` (OTLP HTTP, 10 s periodic reader).
-- endpoint 讀 gosdk 既有 key `OTLP_METRIC_URL`; liva 與 Mac 都設 `http://victoriametrics.local:8428/opentelemetry/v1/metrics`.
+- endpoint 讀 gosdk 既有 key `OTLP_METRIC_URL`; liva 與 Mac 都設 `https://victoriametrics.local:8428/opentelemetry/v1/metrics`.
 - `OTLP_METRIC_URL` 為空 → `hook/metrics` 不註冊, 其餘行為不變.
 - 只有 daemon 送 metric. CLI 指令的 `CobraCMDHook` 維持原狀, 不在本計畫範圍.
 
@@ -233,7 +233,7 @@ pm2 hook/alertmanager (每次 run 失敗) ─────┘     (分群 alertna
 | 項目 | 規則 |
 | --- | --- |
 | 訂閱 | `failed` (發出), `success` (解除) |
-| API | `POST http://alertmanager.local:9093/api/v2/alerts`, 設定 key `ALERTMANAGER_URL` (扁平); 空值 = 不註冊 |
+| API | `POST https://alertmanager.local:9093/api/v2/alerts`, 設定 key `ALERTMANAGER_URL` (扁平); 空值 = 不註冊 |
 | labels | `alertname=PM2TaskFailed`, `service=pm2`, `host`, `task`, `severity=warning`, `reason` |
 | annotations | `summary`, `description` (exit code, duration, 最後 10 行 log), `dashboard_url=/d/pm2-overview?var-task=<task>` |
 | 解除 | 同一 task 下一次 `success` 送同一組 labels, `endsAt=now`; 沒有成功則 `endsAt` = 發出後 24h 自動過期 |
@@ -281,7 +281,7 @@ Alertmanager 一則). 要避免時把其中一個的設定留空: `ALERTMANAGER_
 | 停掉 VM 後觸發 20 次 run | run 不受影響; 恢復後 counter 連續, `hooks_total{status="dropped"}` 依實際情況增加 |
 | `pm2 daemon kill` | 進行中的 run 發出 `end` + `cancelled`, `daemon_stop` 在 exit 前送出 |
 | 觸發一次 `exit 1` 的 task | Slack #grafana 收到 `PM2TaskFailed`, 內含 task, host, 最後 10 行 log; 下一次成功後該告警顯示 resolved |
-| `curl -4 -s http://alertmanager.local:9093/api/v2/alerts \| jq '.[].labels.alertname'` | 失敗期間含 `PM2TaskFailed` |
+| `curl -4 -s https://alertmanager.local:9093/api/v2/alerts \| jq '.[].labels.alertname'` | 失敗期間含 `PM2TaskFailed` |
 | 停掉一台 host 的 daemon 5 分鐘 (另一台保持運作) | `ServiceDown{service="pm2", host="<停掉那台>"}` 觸發 |
 | 用 `pkill -9` 反覆殺掉一個常駐 task 直到用完 `max_restarts` | 先 `PM2TaskCrashLoop`, 5 分鐘後 `PM2TaskErrored` |
 | 把 `~/.config/pm2/dump.json` 設成唯讀後執行 `pm2 task pause <task>` | `PM2PersistFailing{target="dump"}` 觸發 |
@@ -325,14 +325,15 @@ Alertmanager 一則). 要避免時把其中一個的設定留空: `ALERTMANAGER_
 `未驗證` (都需要部署或憑證, 留給 §11.3):
 
 - P5 / P6 完成條件: `/d/pm2-overview` 三個 row 有資料, Grafana 列出 `pm2` group 四條未暫停的規則.
-- VM 收到 OTLP 後的 series 名稱 (是否保留 `task_runs_total` 原名, histogram 是否轉成 `_bucket`).
+- ~~VM 收到 OTLP 後的 series 名稱~~ 已驗證 (2026-12-02, mac-server): 原名保留 (`task_last_success_timestamp_seconds`, `task_running`, `pm2_tasks` ...), histogram 轉成 `_bucket` / `_sum` / `_count`. endpoint 必須是 `https://`; `http://` 會被 VM 的 TLS listener reset.
+- `alertmanager_url` 目前無法使用: Alertmanager 只綁 liva 的 `127.0.0.1:9093` (TLS), `alertmanager.local` 在 LAN 與 liva 都解析不到; liva 也沒有跑 Go 版 pm2. `PM2TaskFailed` 直推要等 Alertmanager 上 LAN (services.conf + aliases.conf + ports), 在那之前失敗告警只走 Grafana 規則.
 - §9 的 Slack 端到端 (`PM2TaskFailed` 出現在 #grafana, 成功後 resolved).
 - §9 的 `ServiceDown{host=...}` / `PM2TaskCrashLoop` / `PM2TaskErrored` 實際觸發.
 
 ### 11.3 待做 (部署)
 
 1. 推 inf master (含 `sre-rules.yaml` 的 `host` 分組, `pm2-rules.yaml`, `sre-task` 的 `$host`), 讓 liva 的 Grafana 重新載入 provisioning.
-2. 每台跑 pm2 的 host: `pm2 config --update metrics_url=http://victoriametrics.local:8428/opentelemetry/v1/metrics`
+2. 每台跑 pm2 的 host: `pm2 config --update metrics_url=https://victoriametrics.local:8428/opentelemetry/v1/metrics`
    與 `alertmanager_url=https://alertmanager.local:9093`, 重裝 binary 後 `pm2 daemon stop && pm2 daemon start`.
 3. ~~在 pm2 repo 跑 `pnpm run run:grafana-dashboards` 推 `pm2-overview`.~~ 已完成 (2026-12-02): 先以 inf 的 `run:grafana-folders -- pm2` 建立 folder `pm2`, 再推送; `/d/pm2-overview` 已在 folder `pm2`, 待 metrics_url 設好後才有資料.
 

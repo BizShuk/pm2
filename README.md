@@ -837,7 +837,7 @@ run. Only the phases in the table above are allowed; a subtask cannot declare
 
 **Metrics** — set `metrics_url` (`pm2 config --update metrics_url=...`, or env
 `METRICS_URL`) to an OTLP HTTP endpoint,
-e.g. `http://victoriametrics.local:8428/opentelemetry/v1/metrics`. Every 10 s
+e.g. `https://victoriametrics.local:8428/opentelemetry/v1/metrics`. Every 10 s
 the daemon pushes, with `service="pm2"` and `host=<short hostname>`:
 
 | Layer | Metrics |
