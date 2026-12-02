@@ -334,5 +334,5 @@ Alertmanager 一則). 要避免時把其中一個的設定留空: `ALERTMANAGER_
 1. 推 inf master (含 `sre-rules.yaml` 的 `host` 分組, `pm2-rules.yaml`, `sre-task` 的 `$host`), 讓 liva 的 Grafana 重新載入 provisioning.
 2. 每台跑 pm2 的 host: `pm2 config --update metrics_url=http://victoriametrics.local:8428/opentelemetry/v1/metrics`
    與 `alertmanager_url=https://alertmanager.local:9093`, 重裝 binary 後 `pm2 daemon stop && pm2 daemon start`.
-3. 在 pm2 repo 跑 `pnpm run run:grafana-dashboards` 推 `pm2-overview`.
+3. ~~在 pm2 repo 跑 `pnpm run run:grafana-dashboards` 推 `pm2-overview`.~~ 已完成 (2026-12-02): 先以 inf 的 `run:grafana-folders -- pm2` 建立 folder `pm2`, 再推送; `/d/pm2-overview` 已在 folder `pm2`, 待 metrics_url 設好後才有資料.
 
