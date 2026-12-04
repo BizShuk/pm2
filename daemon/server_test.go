@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bizshuk/pm2/daemon/executor"
+	"github.com/bizshuk/pm2/daemon/network"
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
 )
@@ -1850,5 +1852,56 @@ func TestConcurrentRestartDoesNotRaceOnMpInfo(t *testing.T) {
 	// Sanity: process should still be in the registry.
 	if _, ok := pm.reg.Get("Default:race-restart"); !ok {
 		t.Errorf("race-restart vanished from registry after concurrent restarts")
+	}
+}
+
+// TestConcurrentDaemonStartsElectOne is the regression guard for the
+// bind/serve window: a daemon that had bound the socket but not yet
+// served gave no answer to a ping probe, so a second daemon removed
+// its socket as stale and bound its own, leaving two daemons on one
+// state directory. Every start here binds without serving — exactly
+// that window — and exactly one may win.
+func TestConcurrentDaemonStartsElectOne(t *testing.T) {
+	// A short root: t.TempDir() on macOS overflows the 104-byte
+	// sun_path limit for a unix socket.
+	dir, err := os.MkdirTemp("/tmp", "p2l")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "pm2.sock")
+
+	const starts = 8
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		winners int
+		refused int
+	)
+	gate := make(chan struct{})
+	for range starts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-gate
+			ln, err := network.Bind(sock)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				winners++
+				t.Cleanup(func() { _ = ln.Close() })
+			case errors.Is(err, ErrAlreadyRunning):
+				refused++
+			default:
+				t.Errorf("Bind: unexpected error: %v", err)
+			}
+		}()
+	}
+	close(gate)
+	wg.Wait()
+
+	if winners != 1 || refused != starts-1 {
+		t.Fatalf("winners=%d refused=%d, want 1 and %d", winners, refused, starts-1)
 	}
 }

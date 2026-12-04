@@ -85,15 +85,6 @@ func TestListenReplacesStaleSocket(t *testing.T) {
 	}
 }
 
-// TestClearSocketOnFreePath keeps the first-boot path simple: no file,
-// no probe, no error.
-func TestClearSocketOnFreePath(t *testing.T) {
-	sock := filepath.Join(t.TempDir(), "pm2.sock")
-	if err := clearSocket(sock); err != nil {
-		t.Fatalf("clearSocket on free path: %v", err)
-	}
-}
-
 // serve binds sock, runs the accept loop for the duration of the test,
 // and returns once the daemon answers.
 func serve(t *testing.T, sock string) {
@@ -113,4 +104,22 @@ func serve(t *testing.T, sock string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("daemon never answered on socket")
+}
+
+// daemonAnswers reports whether a daemon replies to CmdPing on sock
+// within a bounded wait.
+func daemonAnswers(sock string) bool {
+	conn, err := net.DialTimeout("unix", sock, time.Second)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		return false
+	}
+	if err := model.WriteJSON(conn, model.Request{Command: model.CmdPing}); err != nil {
+		return false
+	}
+	var resp model.Response
+	return model.ReadJSON(conn, &resp) == nil && resp.OK
 }

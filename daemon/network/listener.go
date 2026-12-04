@@ -5,48 +5,89 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"time"
-
-	"github.com/bizshuk/pm2/model"
+	"path/filepath"
+	"syscall"
 )
 
-// probeTimeout bounds both the dial and the reply wait of the
-// pre-bind liveness probe.
-const probeTimeout = 2 * time.Second
+// lockFile is the singleton lock beside the socket. Holding it, not
+// answering on the socket, is what makes a daemon the incumbent.
+const lockFile = "daemon.lock"
 
-// ErrDaemonAlreadyRunning is returned by Bind when a live daemon
-// already answers on socketPath. Callers use errors.Is to tell this
+// ErrDaemonAlreadyRunning is returned by Bind when another daemon
+// already holds the singleton lock for socketPath. Callers use errors.Is to tell this
 // apart from a genuine bind failure.
 var ErrDaemonAlreadyRunning = errors.New("daemon already running")
 
 // Bind claims socketPath for this daemon and returns the bound
 // listener.
 //
-// The daemon is a singleton per socket path. Before binding, Bind
-// probes any existing socket with CmdPing: an answering daemon means
-// this process must abort with ErrDaemonAlreadyRunning, and only a
-// socket nobody answers on is removed as stale. Skipping the probe is
-// what allowed two daemons to coexist — the second stole the path
-// while the first kept running its own cron schedules, auto-restarts
-// and dump.json writes against the same state directory.
+// The daemon is a singleton per state directory, enforced by an
+// exclusive flock on daemon.lock beside the socket, held for the
+// listener's lifetime. The kernel releases it when the process dies,
+// so a crash leaves no stale claim, and taking it is atomic, so two
+// daemons starting at once cannot both win.
+//
+// The lock replaced a ping probe on the socket. A daemon that had
+// bound but not yet started serving — or one that was wedged — gave
+// no answer, so a second daemon removed its socket as stale and bound
+// its own: two daemons running their own cron schedules, auto-restarts
+// and dump.json writes against one state directory. With the lock
+// held, any socket file left on the path can only be a crash leftover
+// and is removed without asking.
 //
 // Binding is separate from serving so the caller can act on the
 // outcome before committing to run: a refused start must not create
 // log files, spawn background goroutines, or touch any state the
 // incumbent daemon owns.
 //
-// If the listen call itself fails (e.g. permission denied, path in
-// use), the original error is wrapped with %w so callers can
-// errors.Is against it.
+// If the listen call itself fails (e.g. permission denied), the
+// original error is wrapped with %w so callers can errors.Is it.
 func Bind(socketPath string) (net.Listener, error) {
-	if err := clearSocket(socketPath); err != nil {
+	lock, err := acquireLock(filepath.Join(filepath.Dir(socketPath), lockFile))
+	if err != nil {
 		return nil, err
+	}
+	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
+		_ = lock.Close()
+		return nil, fmt.Errorf("remove stale socket: %w", err)
 	}
 	ln, err := net.Listen("unix", socketPath)
 	if err != nil {
+		_ = lock.Close()
 		return nil, fmt.Errorf("listen: %w", err)
 	}
-	return ln, nil
+	return &lockedListener{Listener: ln, lock: lock}, nil
+}
+
+// acquireLock takes the non-blocking exclusive flock on path. A lock
+// someone else holds is ErrDaemonAlreadyRunning; anything else is a
+// genuine failure.
+func acquireLock(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("open lock: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("%w (lock held: %s)", ErrDaemonAlreadyRunning, path)
+		}
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return f, nil
+}
+
+// lockedListener ties the singleton lock's lifetime to the listener:
+// closing one releases the other.
+type lockedListener struct {
+	net.Listener
+	lock *os.File
+}
+
+func (l *lockedListener) Close() error {
+	err := l.Listener.Close()
+	_ = l.lock.Close()
+	return err
 }
 
 // Serve runs the accept loop until ln returns an error (typically
@@ -64,58 +105,4 @@ func Serve(ln net.Listener, m Manager) error {
 		}
 		go Handle(conn, m)
 	}
-}
-
-// clearSocket makes socketPath free to bind, or reports why it is not.
-//
-// A path that answers CmdPing belongs to a live daemon and is left
-// untouched. Anything else — no file, or a file no daemon answers on —
-// is a stale leftover this process may remove. A dial that connects but
-// never answers is also stale: the previous daemon's socket file
-// outliving its process is the ordinary crash aftermath.
-func clearSocket(socketPath string) error {
-	if _, err := os.Stat(socketPath); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fmt.Errorf("stat socket: %w", err)
-	}
-	if daemonAnswers(socketPath) {
-		return fmt.Errorf("%w on %s", ErrDaemonAlreadyRunning, socketPath)
-	}
-	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
-		// ignore "file does not exist"; everything else (perm denied,
-		// stale socket owned by another user) is fatal.
-		return fmt.Errorf("remove stale socket: %w", err)
-	}
-	return nil
-}
-
-// daemonAnswers reports whether a live daemon replies to CmdPing on
-// socketPath.
-//
-// The probe carries its own deadline rather than going through
-// model.SendRequest, whose read is unbounded: a daemon that is alive
-// but wedged would accept the connection from the kernel backlog and
-// never reply, leaving the starting daemon blocked forever on what is
-// supposed to be a fast pre-flight check. An unanswered probe is
-// reported as "no daemon" so a wedged predecessor can be replaced.
-func daemonAnswers(socketPath string) bool {
-	conn, err := net.DialTimeout("unix", socketPath, probeTimeout)
-	if err != nil {
-		return false
-	}
-	defer conn.Close()
-
-	if err := conn.SetDeadline(time.Now().Add(probeTimeout)); err != nil {
-		return false
-	}
-	if err := model.WriteJSON(conn, model.Request{Command: model.CmdPing}); err != nil {
-		return false
-	}
-	var resp model.Response
-	if err := model.ReadJSON(conn, &resp); err != nil {
-		return false
-	}
-	return resp.OK
 }

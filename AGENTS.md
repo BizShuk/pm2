@@ -260,7 +260,7 @@ pm2/
 │   │   ├── guard.go          same-origin guard on every route
 │   │   └── ui/index.html     the entire dashboard; embedded, no CDN
 │   └── network/              daemon/network sub-package — Unix socket listener
-│       ├── listener.go       Bind(socketPath) — singleton guard + bind;
+│       ├── listener.go       Bind(socketPath) — daemon.lock flock + bind;
 │       │                     Serve(ln, m) — accept loop;
 │       │                     ErrDaemonAlreadyRunning
 │       ├── handler.go        Handle(conn, m Manager) — read Request, dispatch,
@@ -1393,12 +1393,17 @@ returns without mutation. Views remain pure and never read files.
 
 ### Daemon singleton and service registration
 
-One daemon per socket path, enforced at bind time. `network.Bind` probes
-an existing socket with `CmdPing` (own 2 s deadline — `model.SendRequest`'s
-read is unbounded, and a wedged daemon would otherwise hang the probe
-forever) and refuses to start with `ErrDaemonAlreadyRunning` when someone
-answers. Only a socket nobody answers on is removed as stale, which is the
-ordinary crash aftermath.
+One daemon per state directory, enforced at bind time by an exclusive,
+non-blocking `flock` on `~/.config/pm2/daemon.lock`, held for the
+listener's lifetime. A lock someone else holds is
+`ErrDaemonAlreadyRunning`; the kernel drops it when the holder dies, so
+a crash leaves no stale claim, and any socket file found while holding
+it is a crash leftover removed without asking.
+
+The lock replaced a `CmdPing` probe. A daemon that had bound but not yet
+served — or a wedged one — gave no answer, so a second daemon removed its
+socket as stale and bound its own (regression test:
+`TestConcurrentDaemonStartsElectOne`).
 
 `Bind` is separate from `Serve` so a refused start touches nothing the
 incumbent owns: no rotated log, no resurrect replay, no auto-save tick.
@@ -1499,6 +1504,7 @@ caller always picks an explicit verb.
 ```tree
 ~/.config/pm2/
 ├── pm2.sock        Unix socket
+├── daemon.lock     flock held by the running daemon (singleton guard)
 ├── dump.json       serialised []process.AppConfig (pm2 save / resurrect)
 ├── daemon.stopped  marker that disables silent auto-spawn
 ├── logs/           the daemon's own log — pm2 writes these
