@@ -3,6 +3,7 @@
   "web_port": 8502,
   "remote_host": "0.0.0.0",
   "remote_port": 8505,
+  "metrics_url": "https://victoriametrics.local:8428/opentelemetry/v1/metrics",
   "loki_url": "https://loki.local:3100",
   "servers": [
     {
