@@ -114,3 +114,28 @@ func TestDashboardURLIsEncoded(t *testing.T) {
 		t.Fatalf("dashboard_url: %q", got)
 	}
 }
+
+func TestPauseResolvesTaskAndSubtaskAlerts(t *testing.T) {
+	am := &fakeAM{}
+	h := New(am.server(t).URL, "pm2")
+	ctx := context.Background()
+	now := time.Now()
+	for _, task := range []string{"Default:job", "Default:job/step", "Default:other"} {
+		if err := h.Handle(ctx, hook.Event{Phase: hook.PhaseFailed, Scope: hook.ScopeTask, Task: task, Host: "liva", Time: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Handle(ctx, hook.Event{Phase: hook.PhasePaused, Scope: hook.ScopeTask, Task: "Default:job", Host: "liva", Time: now}); err != nil {
+		t.Fatal(err)
+	}
+	resolved := map[string]bool{}
+	for _, a := range am.alerts[3:] {
+		if !a.EndsAt.Equal(a.StartsAt) {
+			t.Errorf("post after pause must be a resolve: %+v", a)
+		}
+		resolved[a.Labels["task"]] = true
+	}
+	if len(resolved) != 2 || !resolved["Default:job"] || !resolved["Default:job/step"] {
+		t.Fatalf("want job and job/step resolved, got %v", resolved)
+	}
+}

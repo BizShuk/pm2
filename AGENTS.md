@@ -949,6 +949,11 @@ Boundaries:
   counted. `task_last_success_timestamp_seconds` is seeded with the
   daemon's start on `registered`, so a fresh deploy never pages as a
   missed run while a task that never succeeds still does.
+- **A paused task pages nobody.** `task_paused` is 1 while an operator
+  holds the task; the shared `TaskMissedRun` / `TaskFailing` rules drop
+  it with `unless on (service, host, task)`. A pause resolves the task's
+  (and its subtasks') firing `PM2TaskFailed`, and a resume restarts the
+  missed-run clock from the resume time.
 - **Every series carries `service="pm2"` and `host`** as datapoint
   attributes. The OTel resource `service.name` would land as
   `service_name`, which no SRE rule reads; `host` keeps two machines'

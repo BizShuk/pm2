@@ -127,6 +127,8 @@ func newHandler(cfg Config, provider *sdkmetric.MeterProvider, src Source) (*Han
 	must(e)
 	running, e := m.Int64ObservableGauge("task_running")
 	must(e)
+	paused, e := m.Int64ObservableGauge("task_paused", metric.WithDescription("1 while an operator has paused the task; TaskMissedRun skips it."))
+	must(e)
 	tasks, e := m.Int64ObservableGauge("pm2_tasks")
 	must(e)
 	schedules, e := m.Int64ObservableGauge("pm2_cron_schedules")
@@ -165,6 +167,11 @@ func newHandler(cfg Config, provider *sdkmetric.MeterProvider, src Source) (*Han
 			taskAttr := attribute.String("task", t.Task)
 			if t.Scheduled || t.Kind == hook.KindSubtasks {
 				o.ObserveInt64(running, int64(t.Running), h.with(taskAttr))
+				var p int64
+				if t.Status == "paused" {
+					p = 1
+				}
+				o.ObserveInt64(paused, p, h.with(taskAttr))
 			}
 			if t.Kind == hook.KindScript {
 				o.ObserveFloat64(cpu, t.CPURatio, h.with(taskAttr))
@@ -178,7 +185,7 @@ func newHandler(cfg Config, provider *sdkmetric.MeterProvider, src Source) (*Han
 			o.ObserveInt64(schedules, int64(n), h.with(attribute.String("kind", kind)))
 		}
 		return nil
-	}, buildInfo, startTime, lastSuccess, interval, running, tasks, schedules, cpu, mem, resurrected)
+	}, buildInfo, startTime, lastSuccess, interval, running, paused, tasks, schedules, cpu, mem, resurrected)
 	if err != nil {
 		return nil, fmt.Errorf("register gauge callback: %w", err)
 	}
@@ -224,6 +231,13 @@ func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
 		h.ops.Add(ctx, 1, h.with(attribute.String("op", "pause")))
 	case hook.PhaseResumed:
 		h.ops.Add(ctx, 1, h.with(attribute.String("op", "resume")))
+		// The pause was the operator's choice, not a missed run: restart
+		// the TaskMissedRun clock from the resume, as registered does.
+		h.mu.Lock()
+		if _, ok := h.lastSuccess[ev.Task]; ok {
+			h.lastSuccess[ev.Task] = ev.Time
+		}
+		h.mu.Unlock()
 	case hook.PhaseDeleted:
 		h.ops.Add(ctx, 1, h.with(attribute.String("op", "delete")))
 		h.mu.Lock()

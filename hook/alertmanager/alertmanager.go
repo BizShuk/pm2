@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -64,8 +65,8 @@ type alert struct {
 	EndsAt      time.Time         `json:"endsAt"`
 }
 
-// Handle implements hook.Handler: failed fires, success resolves an
-// alert this handler fired. Every other phase is ignored.
+// Handle implements hook.Handler: failed fires, success or a pause
+// resolves an alert this handler fired. Every other phase is ignored.
 func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
 	if ev.Scope != hook.ScopeTask && ev.Scope != hook.ScopeSubtask {
 		return nil
@@ -80,6 +81,8 @@ func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
 	fp := ev.Host + "\x00" + ev.Task
 
 	switch ev.Phase {
+	case hook.PhasePaused:
+		return h.resolvePaused(ctx, ev, labels)
 	case hook.PhaseFailed:
 		a := alert{
 			Labels:      labels,
@@ -111,6 +114,32 @@ func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
 	default:
 		return nil
 	}
+}
+
+// resolvePaused resolves every alert still firing for the paused task and
+// its subtasks: a task the operator paused is not expected to run, so its
+// last failure must not keep paging.
+func (h *Handler) resolvePaused(ctx context.Context, ev hook.Event, labels map[string]string) error {
+	h.mu.Lock()
+	var tasks []string
+	for fp := range h.firing {
+		host, task, _ := strings.Cut(fp, "\x00")
+		if host == ev.Host && (task == ev.Task || strings.HasPrefix(task, ev.Task+"/")) {
+			tasks = append(tasks, task)
+		}
+	}
+	h.mu.Unlock()
+	for _, task := range tasks {
+		l := maps.Clone(labels)
+		l["task"] = task
+		if err := h.post(ctx, alert{Labels: l, StartsAt: ev.Time, EndsAt: ev.Time}); err != nil {
+			return err
+		}
+		h.mu.Lock()
+		delete(h.firing, ev.Host+"\x00"+task)
+		h.mu.Unlock()
+	}
+	return nil
 }
 
 func (h *Handler) annotations(ev hook.Event) map[string]string {

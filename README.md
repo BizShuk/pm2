@@ -844,7 +844,7 @@ the daemon pushes, with `service="pm2"` and `host=<short hostname>`:
 | --- | --- |
 | Daemon | `service_build_info`, `service_start_time_seconds`, `pm2_daemon_rpc_requests_total`, `pm2_daemon_rpc_duration_seconds`, `pm2_daemon_persist_failures_total{target}`, `pm2_daemon_hooks_total{handler,phase,status}`, `pm2_daemon_resurrected_tasks` |
 | Task registry | `pm2_tasks{kind,status}`, `pm2_cron_schedules{kind}`, `pm2_registry_ops_total{op}` |
-| Task | `task_runs_total{task,status,trigger}`, `task_run_duration_seconds`, `task_last_success_timestamp_seconds`, `task_interval_seconds`, `task_running`, `pm2_task_restarts_total`, `pm2_task_cpu_ratio`, `pm2_task_memory_bytes` |
+| Task | `task_runs_total{task,status,trigger}`, `task_run_duration_seconds`, `task_last_success_timestamp_seconds`, `task_interval_seconds`, `task_running`, `task_paused`, `pm2_task_restarts_total`, `pm2_task_cpu_ratio`, `pm2_task_memory_bytes` |
 
 `task_*` covers scheduled script tasks, tasks with subtasks, and subtasks — a
 long-running service is not a "run". A stopped (`cancelled`) run is not

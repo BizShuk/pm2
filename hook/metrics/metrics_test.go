@@ -170,3 +170,26 @@ func gaugeBy(agg metricdata.Aggregation, match map[string]string) int64 {
 	}
 	return total
 }
+func TestPausedTaskIsMarkedAndResumeRestartsTheClock(t *testing.T) {
+	src := fakeSource{Snapshot{Tasks: []TaskState{
+		{Task: "Default:p", Kind: hook.KindScript, Status: "paused", Scheduled: true},
+		{Task: "Default:q", Kind: hook.KindScript, Status: "stopped", Scheduled: true},
+	}}}
+	h, r := newTest(t, src)
+	got := collect(t, r)
+	if n := gaugeBy(got["task_paused"], map[string]string{"task": "Default:p"}); n != 1 {
+		t.Errorf("paused task: want task_paused 1, got %v", n)
+	}
+	if n := gaugeBy(got["task_paused"], map[string]string{"task": "Default:q"}); n != 0 {
+		t.Errorf("idle task: want task_paused 0, got %v", n)
+	}
+
+	ctx := context.Background()
+	_ = h.Handle(ctx, hook.Event{Phase: hook.PhaseRegistered, Scope: hook.ScopeTask, Task: "Default:p", Cron: "0 * * * *"})
+	at := time.Now().Add(48 * time.Hour)
+	_ = h.Handle(ctx, hook.Event{Phase: hook.PhaseResumed, Scope: hook.ScopeTask, Task: "Default:p", Time: at})
+	ls := collect(t, r)["task_last_success_timestamp_seconds"].(metricdata.Gauge[float64])
+	if len(ls.DataPoints) != 1 || ls.DataPoints[0].Value != float64(at.Unix()) {
+		t.Fatalf("resume must restart the missed-run clock: %+v", ls.DataPoints)
+	}
+}
