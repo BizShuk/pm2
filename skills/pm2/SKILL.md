@@ -1,6 +1,6 @@
 ---
 name: pm2
-description: Use when managing background processes, daemon lifecycle, cron schedules, ecosystem files, logs, saved process state, or PM2 application configuration through the pm2 command-line tool.
+description: Use when managing background processes, daemon lifecycle, cron schedules, ecosystem files, logs, saved process state, PM2 application configuration, or raising a task alert (`pm2 alert`, Go `alert.Send`, Node `@bizshuk/pm2-alert`) through the pm2 command-line tool.
 metadata:
     source: https://github.com/BizShuk/pm2
 ---
@@ -26,6 +26,8 @@ fields documented here instead of assuming upstream PM2 compatibility.
 - Reading a task's trigger history: when it fired, what it exited with.
 - Running a command when a task fails / succeeds (`hooks:`), or pushing pm2
   metrics and task-failure alerts to Grafana / Alertmanager.
+- Making a task (bash / Go / Node.js) send its own alert — "disk 95%",
+  "upstream down" — to Slack / Alertmanager / Grafana without failing the run.
 
 When NOT to use:
 
@@ -298,6 +300,27 @@ The daemon forwards it to Slack directly (`SLACK_*`), Alertmanager as
 (the `告警紀錄 (Task alerts)` table on `pm2 · Overview`), the metric
 `pm2_task_alerts_total{task,severity}`, and `hooks: { alert: [...] }`.
 
+| Field | Rule |
+| --- | --- |
+| `severity` | `info` / `warning` (default) / `critical`; Alertmanager drops `info` (pm2 already posted it to Slack) |
+| `title` | default: the message's first line; capped at 200 characters; an Alertmanager label, so the same title inside 1 h stays one alert |
+| `message` | required, capped at 4 KiB; from stdin when `pm2 alert` gets no args |
+| `task` | default `$PM2_TASK`; `--task` for a service pm2 does not supervise |
+
+Wire contract for any other language: connect to `$PM2_SOCKET`, write one line
+`{"command":"alert","payload":{"task","severity","title","message","run_id"}}`,
+read one line `{"ok":true}` / `{"ok":false,"error":"..."}`.
+
+```javascript
+// ecosystem.config.js — react to the task's own alerts
+{
+    name: "Sync Orders - Hourly",           // pulls orders from the shop API
+    script: "./sync.sh",                    // calls: pm2 alert -s critical -t "api down" "..."
+    cron: "0 * * * *",
+    hooks: { alert: ["./page-oncall.sh"] }, // PM2_HOOK_SEVERITY / PM2_HOOK_TITLE set
+}
+```
+
 Both URLs are read at daemon start: run `pm2 daemon stop && pm2 daemon start`
 after changing them. The Slack notification is separate; with Slack and
 Alertmanager both configured, a failure reaches Slack twice.
@@ -498,6 +521,15 @@ active, and cannot be combined with `--all` or `--with`.
   `pm2 task show`.
 - Setting `web.port` in the config file. Nested keys are silently ignored — use
   the flat `web_port` / `APP_WEB_PORT`.
+- Using `pm2 alert` to report that the task failed. Exit non-zero instead;
+  failures already reach Slack / `PM2TaskFailed` / the Failed runs table. An
+  alert is for something worth attention while the run carries on.
+- Passing `--task` from inside a pm2 task. `PM2_TASK` is already set, and the
+  explicit name loses the subtask / run attribution.
+- Calling `pm2 alert` in a tight loop. Each call posts to Slack directly; only
+  Alertmanager de-duplicates (same title within 1 h).
+- Expecting an alert when the daemon is down: the call fails with
+  `pm2 daemon not reachable`. Handle the error; the task keeps running.
 - Assuming the dashboard is private because its port number is in the internal
   segment. The number says "admin console"; the bind is LAN-wide and there is
   no credential check — it exposes every task's configuration and logs.
