@@ -3,6 +3,7 @@ package executor
 import (
 	"errors"
 	"fmt"
+	"github.com/bizshuk/pm2/alert"
 	"io"
 	"log/slog"
 	"os"
@@ -37,6 +38,7 @@ const stopTimeout = 5 * time.Second
 //     The caller's callback implementations take the registry lock
 //     internally (via ProcessRegistry.UpdateInfo) and never hold it
 //     across any blocking call.
+//
 // LogPublisher receives unbuffered stdout/stderr writes from managed
 // processes in real time. Implementations must not block.
 type LogPublisher interface {
@@ -145,17 +147,22 @@ func (e *Executor) Start(req *model.AppStartReq, name string, onFileChanged func
 		base = os.Environ()
 	}
 
+	ns := req.Namespace
+	if ns == "" {
+		ns = process.DefaultNamespace
+	}
+
 	var stdoutW, stderrW io.WriteCloser = outF, errF
 	if e.logPub != nil {
-		ns := req.Namespace
-		if ns == "" {
-			ns = process.DefaultNamespace
-		}
 		stdoutW = &tapWriteCloser{dst: outF, pub: e.logPub, ns: ns, name: name, stream: string(logfile.StreamStdout)}
 		stderrW = &tapWriteCloser{dst: errF, pub: e.logPub, ns: ns, name: name, stream: string(logfile.StreamStderr)}
 	}
 
 	cmd := BuildCommand(req.Script, req.Args, base, req.Env, workDir)
+	// The task's identity, so it can raise an alert without being told
+	// its own name. Its run ID is not known yet (the registry assigns it
+	// after the spawn); the daemon resolves it when an alert arrives.
+	cmd.Env = append(cmd.Env, alert.Environ(ns+":"+name, "", process.SocketPath(e.homeDir))...)
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stderrW
 

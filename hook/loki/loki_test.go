@@ -103,3 +103,31 @@ func TestNon2xxIsAnError(t *testing.T) {
 		t.Fatal("want error on 400")
 	}
 }
+
+// TestAlertPushesOnItsOwnStream: an alert is not a failure, so it goes
+// to event=task_alert, where the failed-runs panel never sees it.
+func TestAlertPushesOnItsOwnStream(t *testing.T) {
+	f := &fakeLoki{}
+	h := New(f.server(t).URL, "pm2")
+	err := h.Handle(context.Background(), hook.Event{
+		Phase: hook.PhaseAlert, Scope: hook.ScopeTask, Task: "Default:Sync", Host: "liva",
+		Severity: "critical", Title: "upstream down", Message: "503 x 10", Time: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.pushes) != 1 {
+		t.Fatalf("pushes: %+v", f.pushes)
+	}
+	s := f.pushes[0].Streams[0]
+	if s.Stream["event"] != EventAlert {
+		t.Errorf("event label: %q", s.Stream["event"])
+	}
+	var l alertLine
+	if err := json.Unmarshal([]byte(s.Values[0][1]), &l); err != nil {
+		t.Fatal(err)
+	}
+	if l.Task != "Default:Sync" || l.Severity != "critical" || l.Title != "upstream down" || l.Message != "503 x 10" || l.Level != "WARN" {
+		t.Errorf("line: %+v", l)
+	}
+}

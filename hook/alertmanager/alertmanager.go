@@ -25,6 +25,15 @@ import (
 // AlertName is the alertname every task failure carries.
 const AlertName = "PM2TaskFailed"
 
+// TaskAlertName is the alertname an alert a task raised carries.
+const TaskAlertName = "PM2TaskAlert"
+
+// TaskAlertTTL is how long a raised alert stays firing. Nothing resolves
+// it — a task says something happened, not that it stopped happening —
+// so it ends on its own. The same task raising the same title inside
+// the window refreshes one alert instead of paging again.
+const TaskAlertTTL = time.Hour
+
 // Expiry is how long an unresolved alert stays firing. A task that never
 // succeeds again would otherwise fire forever after it was deleted.
 const Expiry = 24 * time.Hour
@@ -66,7 +75,8 @@ type alert struct {
 }
 
 // Handle implements hook.Handler: failed fires, success or a pause
-// resolves an alert this handler fired. Every other phase is ignored.
+// resolves an alert this handler fired, and alert posts what a task
+// raised. Every other phase is ignored.
 func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
 	if ev.Scope != hook.ScopeTask && ev.Scope != hook.ScopeSubtask {
 		return nil
@@ -81,6 +91,8 @@ func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
 	fp := ev.Host + "\x00" + ev.Task
 
 	switch ev.Phase {
+	case hook.PhaseAlert:
+		return h.raise(ctx, ev)
 	case hook.PhasePaused:
 		return h.resolvePaused(ctx, ev, labels)
 	case hook.PhaseFailed:
@@ -114,6 +126,29 @@ func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
 	default:
 		return nil
 	}
+}
+
+// raise posts an alert a task raised. title is a label, so two different
+// things one task reports are two alerts, while one thing reported every
+// minute stays one.
+func (h *Handler) raise(ctx context.Context, ev hook.Event) error {
+	return h.post(ctx, alert{
+		Labels: map[string]string{
+			"alertname": TaskAlertName,
+			"service":   h.service,
+			"host":      ev.Host,
+			"task":      ev.Task,
+			"severity":  ev.Severity,
+			"title":     ev.Title,
+		},
+		Annotations: map[string]string{
+			"summary":       fmt.Sprintf("%s @%s: %s", ev.Task, ev.Host, ev.Title),
+			"description":   ev.Message,
+			"dashboard_url": h.dashboard + "?" + url.Values{"var-host": {ev.Host}, "var-task": {ev.TopTask()}}.Encode(),
+		},
+		StartsAt: ev.Time,
+		EndsAt:   ev.Time.Add(TaskAlertTTL),
+	})
 }
 
 // resolvePaused resolves every alert still firing for the paused task and

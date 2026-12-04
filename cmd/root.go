@@ -40,6 +40,7 @@ func init() {
 
 	Cmd.AddCommand(
 		StartCmd,
+		AlertCmd,
 		ApplyCmd,
 		ListCmd,
 		LogsCmd,

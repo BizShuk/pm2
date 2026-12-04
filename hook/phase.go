@@ -24,6 +24,10 @@ const (
 	PhaseRestarting Phase = "restarting"
 	// PhaseErrored: a supervised process used up max_restarts.
 	PhaseErrored Phase = "errored"
+	// PhaseAlert: a running task raised an alert about itself (package
+	// alert). It is not a run outcome: no PhaseEnd follows, and it says
+	// nothing about whether the run will succeed.
+	PhaseAlert Phase = "alert"
 
 	// Operator phases — emitted for built-in handlers only.
 	PhaseRegistered Phase = "registered"
@@ -41,7 +45,7 @@ const (
 // on delete or daemon_stop would race the very teardown that fired it.
 var UserPhases = []Phase{
 	PhaseStart, PhaseSuccess, PhaseFailed, PhaseSkipped,
-	PhaseEnd, PhaseRestarting, PhaseErrored,
+	PhaseEnd, PhaseRestarting, PhaseErrored, PhaseAlert,
 }
 
 // IsUserPhase reports whether p may carry a user command.

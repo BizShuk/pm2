@@ -14,6 +14,7 @@ package network
 import (
 	"time"
 
+	"github.com/bizshuk/pm2/alert"
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
@@ -108,6 +109,13 @@ type RemoteCapable interface {
 	WorkflowRunInfo(id string) (runhistory.WorkflowRecord, bool, error)
 	WorkflowStageLog(req model.StageLogReq) (string, error)
 	SubscribeLogs(target string, req model.LogSubscribeReq) (LogStream, error)
+}
+
+// Alerter is optional: a Manager that implements it accepts CmdAlert,
+// an alert a running task raised about itself. Kept off Manager for the
+// same reason RemoteCapable is.
+type Alerter interface {
+	RaiseAlert(a alert.Alert) error
 }
 
 // RPCObserver is optional: a Manager that implements it is told about

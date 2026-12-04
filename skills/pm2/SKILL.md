@@ -270,7 +270,8 @@ config keys such as `web.port` are silently ignored — always use the flat form
 ## Hooks, metrics, and alerts
 
 Every task run emits phases: `start`, `success`, `failed`, `skipped`, `end`,
-`restarting`, `errored` (a subtask the same, under its full name). Three
+`restarting`, `errored`, plus `alert` when the task raises one (a subtask the
+same, under its full name). Three
 optional consumers:
 
 | Consumer | Turn on | What it does |
@@ -279,6 +280,23 @@ optional consumers:
 | metrics | `pm2 config --update metrics_url=https://victoriametrics.local:8428/opentelemetry/v1/metrics` | OTLP push every 10 s, `service="pm2"`, `host=<short hostname>`: `task_*` for scheduled runs, `pm2_tasks`, `pm2_daemon_*` |
 | alerts | `pm2 config --update alertmanager_url=https://alertmanager.local:9093` | each `failed` posts `PM2TaskFailed` with the log tail; the next `success` resolves it |
 | failed-run log | `pm2 config --update loki_url=https://loki.local:3100` | each `failed` pushes one Loki line `{service="pm2", host, event="task_failed"}` with task, reason, exit code, log tail; shown in the `Failed runs` table on `pm2 · Overview` |
+
+### Task alerts (`pm2 alert`)
+
+A running task raises an alert about itself — not a failure; the run goes on.
+pm2 sets `PM2_TASK`, `PM2_SOCKET` (and `PM2_RUN_ID` on a subtask) on everything
+it spawns, so no task names itself:
+
+| Language | Call |
+| --- | --- |
+| bash | `pm2 alert [-s info\|warning\|critical] [-t title] [--task NS:name] message...` (message from stdin when no args) |
+| Go | `alert.Send(ctx, alert.Alert{Severity: alert.Critical, Title: "...", Message: "..."})` — `github.com/bizshuk/pm2/alert`, stdlib only |
+| Node.js | `require("@bizshuk/pm2-alert").warning("msg", {title})` — `alert/node` in the pm2 repo, no deps |
+
+The daemon forwards it to Slack directly (`SLACK_*`), Alertmanager as
+`PM2TaskAlert{task, severity, title}` (1 h expiry), Loki `event="task_alert"`
+(the `告警紀錄 (Task alerts)` table on `pm2 · Overview`), the metric
+`pm2_task_alerts_total{task,severity}`, and `hooks: { alert: [...] }`.
 
 Both URLs are read at daemon start: run `pm2 daemon stop && pm2 daemon start`
 after changing them. The Slack notification is separate; with Slack and

@@ -95,6 +95,10 @@ func (h *Handler) run(ctx context.Context, command string, t Target, ev hook.Eve
 	if ev.ExitCode != nil {
 		extra["PM2_HOOK_EXIT_CODE"] = fmt.Sprint(*ev.ExitCode)
 	}
+	if ev.Phase == hook.PhaseAlert {
+		extra["PM2_HOOK_SEVERITY"] = ev.Severity
+		extra["PM2_HOOK_TITLE"] = ev.Title
+	}
 
 	cmd := executor.BuildCommand(command, nil, t.BaseEnv, extra, t.CWD)
 	cmd.Stdin = bytes.NewReader(payload)

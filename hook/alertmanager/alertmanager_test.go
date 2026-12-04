@@ -139,3 +139,34 @@ func TestPauseResolvesTaskAndSubtaskAlerts(t *testing.T) {
 		t.Fatalf("want job and job/step resolved, got %v", resolved)
 	}
 }
+
+// TestRaisedAlertCarriesSeverityAndExpires: the task's own severity is
+// the label Alertmanager routes on, the title keeps two different
+// alerts apart, and nothing but time resolves it.
+func TestRaisedAlertCarriesSeverityAndExpires(t *testing.T) {
+	f := &fakeAM{}
+	h := New(f.server(t).URL, "pm2")
+	at := time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC)
+	err := h.Handle(context.Background(), hook.Event{
+		Phase: hook.PhaseAlert, Scope: hook.ScopeSubtask, Task: "Default:ETL/load", Host: "liva",
+		Severity: "critical", Title: "rows dropped", Message: "12 rows rejected", Time: at,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.alerts) != 1 {
+		t.Fatalf("alerts: %+v", f.alerts)
+	}
+	a := f.alerts[0]
+	if a.Labels["alertname"] != TaskAlertName || a.Labels["severity"] != "critical" || a.Labels["title"] != "rows dropped" || a.Labels["task"] != "Default:ETL/load" {
+		t.Errorf("labels: %v", a.Labels)
+	}
+	if a.Annotations["description"] != "12 rows rejected" || !a.EndsAt.Equal(at.Add(TaskAlertTTL)) {
+		t.Errorf("annotations %v endsAt %v", a.Annotations, a.EndsAt)
+	}
+	// A later success must not try to resolve it: only failures are tracked.
+	_ = h.Handle(context.Background(), hook.Event{Phase: hook.PhaseSuccess, Scope: hook.ScopeSubtask, Task: "Default:ETL/load", Host: "liva", Time: at})
+	if len(f.alerts) != 1 {
+		t.Errorf("success touched a raised alert: %+v", f.alerts)
+	}
+}

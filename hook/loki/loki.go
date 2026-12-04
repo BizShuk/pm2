@@ -1,9 +1,10 @@
-// Package loki pushes every failed run to Loki as one log line, so a
-// dashboard can list failures across hosts — host, task, time, and the
-// last lines of the task's log — without reaching into any machine's
-// ~/.config/pm2/tasks/logs.
+// Package loki pushes every failed run, and every alert a task raised
+// about itself, to Loki as one log line each, so a dashboard can list
+// them across hosts — host, task, time, and the content — without
+// reaching into any machine's ~/.config/pm2/tasks/logs.
 //
-// Only failures are pushed. The task's own output stays in its log
+// Only failures and alerts are pushed, on separate `event` streams so
+// the two panels never mix. The task's own output stays in its log
 // files; shipping it whole would turn Loki into a second copy of every
 // log on every host, which is what the paused sre-logs plan is for.
 package loki
@@ -21,8 +22,11 @@ import (
 	"github.com/bizshuk/pm2/hook"
 )
 
-// Event is the `event` stream label a failure line carries.
-const Event = "task_failed"
+// Event labels: the `event` stream a line is pushed on.
+const (
+	Event      = "task_failed"
+	EventAlert = "task_alert"
+)
 
 // Handler posts to Loki's push API.
 type Handler struct {
@@ -71,12 +75,52 @@ type push struct {
 	Streams []stream `json:"streams"`
 }
 
-// Handle implements hook.Handler: a failed task or subtask becomes one
-// line. Every other phase is ignored.
+// alertLine is the JSON body of one alert.
+type alertLine struct {
+	Level    string `json:"level"`
+	Msg      string `json:"msg"`
+	Task     string `json:"task"`
+	Kind     string `json:"kind,omitempty"`
+	RunID    string `json:"run_id,omitempty"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	Message  string `json:"message"`
+}
+
+// Handle implements hook.Handler: a failed task or subtask, or an alert,
+// becomes one line. Every other phase is ignored.
 func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
-	if ev.Phase != hook.PhaseFailed || (ev.Scope != hook.ScopeTask && ev.Scope != hook.ScopeSubtask) {
+	if ev.Scope != hook.ScopeTask && ev.Scope != hook.ScopeSubtask {
 		return nil
 	}
+	switch ev.Phase {
+	case hook.PhaseFailed:
+		return h.failed(ctx, ev)
+	case hook.PhaseAlert:
+		return h.alert(ctx, ev)
+	}
+	return nil
+}
+
+func (h *Handler) alert(ctx context.Context, ev hook.Event) error {
+	// INFO / WARN only, never ERROR, for the reason failed() gives: a
+	// critical alert already pages through Alertmanager and Slack.
+	level := "WARN"
+	if ev.Severity == "info" {
+		level = "INFO"
+	}
+	body, err := json.Marshal(alertLine{
+		Level: level, Msg: "task alert",
+		Task: ev.Task, Kind: ev.Kind, RunID: ev.RunID,
+		Severity: ev.Severity, Title: ev.Title, Message: ev.Message,
+	})
+	if err != nil {
+		return fmt.Errorf("encode loki alert line: %w", err)
+	}
+	return h.push(ctx, ev, EventAlert, body)
+}
+
+func (h *Handler) failed(ctx context.Context, ev hook.Event) error {
 	// WARN, not ERROR: the failure already pages through PM2TaskFailed;
 	// an ERROR here would page a second time once ErrorLogSpike is live.
 	body, err := json.Marshal(line{
@@ -88,12 +132,16 @@ func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
 	if err != nil {
 		return fmt.Errorf("encode loki line: %w", err)
 	}
+	return h.push(ctx, ev, Event, body)
+}
+
+func (h *Handler) push(ctx context.Context, ev hook.Event, event string, body []byte) error {
 	ts := ev.Time
 	if ts.IsZero() {
 		ts = time.Now()
 	}
 	return h.post(ctx, push{Streams: []stream{{
-		Stream: map[string]string{"service": h.service, "host": ev.Host, "event": Event},
+		Stream: map[string]string{"service": h.service, "host": ev.Host, "event": event},
 		Values: [][2]string{{strconv.FormatInt(ts.UnixNano(), 10), string(body)}},
 	}}})
 }

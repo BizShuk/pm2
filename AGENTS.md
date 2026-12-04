@@ -51,8 +51,12 @@ Import direction (no cycles):
 - `hook` -> stdlib only; the event bus both `daemon` and
   `daemon/wfengine` emit on, and the `Commands` type `process` and
   `workflow` carry — so it must import neither
+- `alert` -> stdlib only; the client SDK and wire payload a task uses to
+  raise an alert. `daemon`, `daemon/network`, `daemon/executor`,
+  `daemon/wfengine`, and `cmd` import it; it imports none of them, so a Go
+  service depends on it without pulling in the daemon
 - `hook/metrics` -> `hook` + OTel SDK; `hook/alertmanager` -> `hook`;
-  `hook/loki` -> `hook`;
+  `hook/loki` -> `hook`; `hook/slack` -> `hook` + gosdk `notify`;
   `hook/shell` -> `hook`, `daemon/executor`. `daemon` imports all four
   (`hooks_start.go`); none of them imports `daemon` — what they need from
   it is an interface they declare (`metrics.Source`, `shell.Lookup`)
@@ -90,6 +94,12 @@ The lock and import invariants are spelled out in the Conventions section below.
 
 ```tree
 pm2/
+├── alert/                    task alerts — client SDK + wire payload; stdlib only
+│   ├── alert.go              Alert / Severity / Normalize + PM2_TASK /
+│   │                         PM2_SOCKET / PM2_RUN_ID + Environ
+│   ├── send.go               Send / SendTo — one JSON line over the socket
+│   └── node/                 Node.js client (@bizshuk/pm2-alert), no deps;
+│                             mirrors the Go wire contract
 ├── main.go                   thin executable boundary — forwards os.Args[1:]
 │                             to cmd.Execute and maps errors to exit 1
 ├── cmd/                      cobra commands (CLI layer)
@@ -107,6 +117,7 @@ pm2/
 │   │                         silent daemon auto-spawn + readiness wait
 │   ├── daemon.go             DaemonCmd parent (`pm2 daemon` / `pm2 d`)
 │   ├── start.go              root alias for `pm2 daemon start`
+│   ├── alert.go              AlertCmd — `pm2 alert`, the bash client
 │   ├── daemon/               daemon subcommands
 │   │   ├── start.go          StartCmd + foreground/background runtime
 │   │   ├── kill.go           KillCmd
@@ -226,6 +237,7 @@ pm2/
 │   ├── hooks_start.go        registers the configured built-in handlers
 │   ├── telemetry.go          RPC / persist-failure recorder, metrics.Source,
 │   │                         shell.Lookup
+│   ├── alert.go              RaiseAlert — validate, attribute, emit PhaseAlert
 │   ├── notify.go             Slack task failure notifications (host, task,
 │   │                         exit reason, last 10 stdout/stderr log lines)
 │   ├── helpers.go            getAppVersion() — version probe from package.json
@@ -350,7 +362,9 @@ pm2/
 │   ├── metrics/              OTLP push: task_* (SRE names) + pm2_*;
 │   │                         gauges read a Source at export time
 │   ├── alertmanager/         failed -> PM2TaskFailed alert, success resolves
-│   ├── loki/                 failed -> one Loki line (host, task, log tail)
+│   ├── loki/                 failed -> one Loki line (host, task, log tail);
+│   │                         alert -> one line on event="task_alert"
+│   ├── slack/                alert -> Slack directly (failures stay in notify.go)
 │   └── shell/                runs `hooks:` commands; unsupervised, 30 s cap
 ├── config/dashboard/pm2/overview.json   `pm2 · Overview` (inf grafana push)
 ├── plans/
@@ -926,6 +940,7 @@ one for whoever listens.
 | `restarting` / `errored` | `onProcessExit`, after `end` | |
 | `registered` / `paused` / `resumed` / `deleted` | the RPC methods, per task key | built-in handlers only |
 | `daemon_start` / `daemon_stop` | `startAutoResurrect`, `KillAll` | `daemon_stop` after `WaitForExits`, so cancelled runs' `end` is queued first |
+| `alert` | `RaiseAlert` (CmdAlert) | no `end`: it is not an outcome; a user phase, so `hooks: { alert }` works |
 
 Boundaries:
 
@@ -965,10 +980,50 @@ Boundaries:
   Only `hook.UserPhases` may be named: a hook on `deleted` or
   `daemon_stop` would race the teardown that fired it. A subtask cannot
   declare `hooks`; its events reach its task's.
-- **The Slack notifier is not a hook.** `notify.go` is unchanged and
-  independent; with Slack and Alertmanager both configured a failure
+- **The Slack failure notifier is not a hook.** `notify.go` is unchanged and
+  independent (only task alerts reach Slack through a hook, `hook/slack`); with Slack and Alertmanager both configured a failure
   reaches Slack twice. Retiring it is an open decision
   (`plans/2026-12-01-pm2-hooks-metrics.md` §10).
+
+### Task alerts: a task speaks for itself
+
+A failed run is something pm2 observes; an alert is something the task
+says — "disk at 95%", "upstream 503 for 10 minutes" — while it carries
+on. `pm2 alert` (bash), package `alert` (Go), and `alert/node` (Node.js)
+send one `CmdAlert`; `RaiseAlert` normalizes it and emits
+`hook.PhaseAlert`, and every forwarder is an ordinary hook handler:
+`hook/slack` (pm2 posting to Slack itself), Alertmanager
+(`PM2TaskAlert`), Loki (`event="task_alert"`, the `告警紀錄` table on
+`pm2 · Overview`), metrics (`pm2_task_alerts_total`), and the task's own
+`hooks: { alert }`.
+
+Boundaries:
+
+- **Identity is handed, not claimed by convention.** `executor.Start`
+  and `wfengine.execStage` append `alert.Environ` — `PM2_TASK`,
+  `PM2_SOCKET`, and for a subtask `PM2_RUN_ID` — *last*, so an identity
+  inherited through `BaseEnv` (a `pm2 apply` run from inside a task)
+  never shadows the real one. A script task's run ID is assigned after
+  the spawn, so `RaiseAlert` reads it off the registry entry instead
+  (`runID` is immutable per entry, so the pointer read is race-free).
+  Regression test: `TestTaskRaisesAlertThroughItsOwnIdentity`.
+- **An unknown task is forwarded, not refused.** A service pm2 does not
+  supervise may name itself with `--task`; it arrives with no kind and
+  no run. The socket is the user's own (0600 state dir), so the name is
+  a label, not an authorization.
+- **Accepted means queued.** The RPC answers once the event is on the
+  bus; forwarding is best-effort on handler goroutines, like every hook.
+  A task never blocks, or fails, because Slack is slow.
+- **An alert is not an outcome.** No `end` follows, `task_runs_total`
+  does not count it, and Alertmanager's success/pause resolution never
+  touches it — `PM2TaskAlert` simply expires after `TaskAlertTTL` (1 h),
+  with `title` as a label so one thing reported every minute stays one
+  alert while two different things stay two.
+- **`package alert` imports nothing of pm2's.** It writes its own
+  `{command, payload}` line rather than importing `model`; that is why
+  `alert.Command` and `model.CmdAlert` are two spellings of one string,
+  pinned by `TestAlertCommandMatchesClient`. The Node.js client mirrors
+  the same contract and is tested against a fake socket.
 
 ### The web plane: an admin console on the LAN, unauthenticated
 
@@ -1503,7 +1558,7 @@ caller always picks an explicit verb.
 
 ```tree
 ~/.config/pm2/
-├── pm2.sock        Unix socket
+├── pm2.sock        Unix socket (handed to every task as $PM2_SOCKET)
 ├── daemon.lock     flock held by the running daemon (singleton guard)
 ├── dump.json       serialised []process.AppConfig (pm2 save / resurrect)
 ├── daemon.stopped  marker that disables silent auto-spawn

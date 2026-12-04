@@ -3,6 +3,8 @@ package wfengine
 import (
 	"context"
 	"fmt"
+	"github.com/bizshuk/pm2/alert"
+	"github.com/bizshuk/pm2/process"
 	"io"
 	"os"
 	"time"
@@ -54,6 +56,9 @@ func (e *Engine) execStage(ctx context.Context, se stageExec, cfg workflow.Confi
 	// Appended last: a later duplicate wins in os/exec, so a chain the
 	// applying shell happened to carry in BaseEnv never shadows this one.
 	cmd.Env = append(cmd.Env, workflow.ChainEnv+"="+workflow.EncodeChain(ar.ancestry()))
+	// Its identity and run, so `pm2 alert` (or package alert) inside the
+	// subtask is attributed to the subtask, not to its task.
+	cmd.Env = append(cmd.Env, alert.Environ(cfg.Key()+"/"+result.Name, ar.runID(), process.SocketPath(e.homeDir))...)
 	// stdout and stderr share one file. A stage is one command with one
 	// story, and interleaving them is how a human reads it; the split
 	// pm2 keeps for a supervised task exists because two long-lived

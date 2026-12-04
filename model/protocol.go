@@ -36,6 +36,11 @@ const (
 	CmdPing      CommandType = "ping"
 	CmdStatus    CommandType = "status"
 
+	// CmdAlert carries an alert.Alert a task raised about itself. Its
+	// payload type lives in package alert, the client every language's
+	// SDK mirrors.
+	CmdAlert CommandType = "alert"
+
 	// Tasks with subtasks: registration and listing. Every other verb on
 	// them is the ordinary task verb above, routed by target.
 	CmdWorkflowRegister CommandType = "workflow_register"

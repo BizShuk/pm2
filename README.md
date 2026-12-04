@@ -808,6 +808,7 @@ kinds of consumer listen; each is optional.
 | `end` | every finished run, after `success` / `failed` | `status`: `success` / `failure` / `timeout` / `cancelled` (a stop) |
 | `restarting` | a supervised process exited on its own and will restart | |
 | `errored` | `max_restarts` used up | |
+| `alert` | the running task raised one itself (see [Task alerts](#task-alerts)) | `severity`, `title`, `message`; no `end` follows |
 
 A subtask emits the same phases under its full name (`NS:task/sub`) with
 `scope: "subtask"`. `registered`, `paused`, `resumed`, `deleted`,
@@ -830,7 +831,7 @@ A subtask emits the same phases under its full name (`NS:task/sub`) with
 Each command runs through `bash -c` in the task's `cwd` and environment, with
 the event as JSON on stdin and `PM2_HOOK_PHASE`, `PM2_HOOK_TASK`,
 `PM2_HOOK_SCOPE`, `PM2_HOOK_RUN_ID`, `PM2_HOOK_STATUS`, `PM2_HOOK_EXIT_CODE`
-set. It is never supervised: killed with its process group after 30 s, its
+(and on `alert`, `PM2_HOOK_SEVERITY`, `PM2_HOOK_TITLE`) set. It is never supervised: killed with its process group after 30 s, its
 output (last 4 KiB) goes to the daemon log. A hook never blocks or changes the
 run. Only the phases in the table above are allowed; a subtask cannot declare
 `hooks` — its events reach its task's hooks.
@@ -844,7 +845,7 @@ the daemon pushes, with `service="pm2"` and `host=<short hostname>`:
 | --- | --- |
 | Daemon | `service_build_info`, `service_start_time_seconds`, `pm2_daemon_rpc_requests_total`, `pm2_daemon_rpc_duration_seconds`, `pm2_daemon_persist_failures_total{target}`, `pm2_daemon_hooks_total{handler,phase,status}`, `pm2_daemon_resurrected_tasks` |
 | Task registry | `pm2_tasks{kind,status}`, `pm2_cron_schedules{kind}`, `pm2_registry_ops_total{op}` |
-| Task | `task_runs_total{task,status,trigger}`, `task_run_duration_seconds`, `task_last_success_timestamp_seconds`, `task_interval_seconds`, `task_running`, `task_paused`, `pm2_task_restarts_total`, `pm2_task_cpu_ratio`, `pm2_task_memory_bytes` |
+| Task | `task_runs_total{task,status,trigger}`, `task_run_duration_seconds`, `task_last_success_timestamp_seconds`, `task_interval_seconds`, `task_running`, `task_paused`, `pm2_task_restarts_total`, `pm2_task_alerts_total{task,severity}`, `pm2_task_cpu_ratio`, `pm2_task_memory_bytes` |
 
 `task_*` covers scheduled script tasks, tasks with subtasks, and subtasks — a
 long-running service is not a "run". A stopped (`cancelled`) run is not
@@ -864,8 +865,61 @@ Slack twice.
 pushes one line to stream `{service="pm2", host, event="task_failed"}` with
 `task`, `reason`, `exit_code`, `run_id`, and `log` (stdout + stderr tail) as
 JSON fields. The `失敗紀錄 (Failed runs)` table on `pm2 · Overview` lists them
-as host / task / time / log. Only failures are pushed; task output stays in its
-log files. All three URLs are read when the daemon starts.
+as host / task / time / log. Only failures and task alerts are pushed; task
+output stays in its log files. All three URLs are read when the daemon starts.
+
+### Task alerts
+
+A running task can raise an alert about itself — something a person should
+see that is not a failed run ("disk at 95%", "upstream answered 503 for 10
+minutes"). The run carries on; its outcome is reported separately.
+
+pm2 sets `PM2_TASK` (`NS:name`, or `NS:task/sub` for a subtask),
+`PM2_SOCKET`, and for a subtask `PM2_RUN_ID` on every process it spawns, so a
+task never names itself:
+
+```bash
+# bash
+pm2 alert "disk at 95% on /data"
+pm2 alert -s critical -t "upstream down" "api.example.com answered 503 for 10 minutes"
+df -h | pm2 alert -s info -t "nightly disk report"     # message from stdin
+```
+
+```go
+// Go — github.com/bizshuk/pm2/alert, standard library only
+import "github.com/bizshuk/pm2/alert"
+
+err := alert.Send(ctx, alert.Alert{Severity: alert.Critical, Title: "upstream down", Message: body})
+```
+
+```javascript
+// Node.js — alert/node, no dependencies (npm install <pm2 repo>/alert/node)
+const alert = require("@bizshuk/pm2-alert");
+await alert.warning("queue backlog 9000", { title: "backlog" });
+```
+
+`severity` is `info`, `warning` (default) or `critical`; `title` defaults to the
+message's first line (capped at 200 characters, the message at 4 KiB). `--task`
+/ `task:` names a task explicitly — a service pm2 does not supervise may raise
+one too. The call returns once the daemon accepted the alert; forwarding is
+best-effort and never blocks the task.
+
+The daemon forwards each alert to every configured consumer:
+
+| Consumer | Turn on | What it receives |
+| --- | --- | --- |
+| Slack (pm2 posts directly) | `SLACK_*` as in [Slack failure notifications](#slack-failure-notifications) | one message: severity, host, task, run, title, message |
+| Alertmanager → Grafana alerting / Slack | `alertmanager_url` | `PM2TaskAlert{service, host, task, severity, title}`; expires after 1 h, so the same title repeated inside the hour stays one alert |
+| Loki → `pm2 · Overview` | `loki_url` | one line on `{service="pm2", host, event="task_alert"}`; listed in the `告警紀錄 (Task alerts)` table, separate from failed runs |
+| Metrics | `metrics_url` | `pm2_task_alerts_total{task, severity}`; the `任務告警 (Task Alerts)` row plots it |
+| `hooks: { alert: [...] }` | ecosystem field | the event JSON on stdin |
+
+With Slack and Alertmanager both configured, an alert reaches Slack twice — the
+same trade-off failures make.
+
+The wire contract, for any other language: connect to `$PM2_SOCKET`, write one
+line `{"command":"alert","payload":{"task","severity","title","message","run_id"}}`,
+read one line `{"ok":true}` or `{"ok":false,"error":"..."}`.
 
 ---
 

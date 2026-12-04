@@ -65,10 +65,15 @@ type Event struct {
 	Cron string `json:"cron,omitempty"`
 	// Count is a phase-specific quantity: tasks resurrected on
 	// PhaseDaemonStart.
-	Count   int       `json:"count,omitempty"`
-	LogTail []string  `json:"log_tail,omitempty"`
-	Host    string    `json:"host"`
-	Time    time.Time `json:"time"`
+	Count int `json:"count,omitempty"`
+	// Severity, Title and Message accompany PhaseAlert: what the task
+	// itself said, as package alert normalized it.
+	Severity string    `json:"severity,omitempty"`
+	Title    string    `json:"title,omitempty"`
+	Message  string    `json:"message,omitempty"`
+	LogTail  []string  `json:"log_tail,omitempty"`
+	Host     string    `json:"host"`
+	Time     time.Time `json:"time"`
 }
 
 // TopTask returns the key of the top-level task an event belongs to: the

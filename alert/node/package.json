@@ -1,0 +1,11 @@
+{
+  "name": "@bizshuk/pm2-alert",
+  "version": "1.0.0",
+  "description": "Raise an alert from a task pm2 runs; the daemon forwards it to Slack, Alertmanager and Grafana",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts"],
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test" },
+  "license": "MIT"
+}

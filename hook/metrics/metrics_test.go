@@ -193,3 +193,26 @@ func TestPausedTaskIsMarkedAndResumeRestartsTheClock(t *testing.T) {
 		t.Fatalf("resume must restart the missed-run clock: %+v", ls.DataPoints)
 	}
 }
+
+// TestAlertsCountedBySeverity: an alert is counted on its own series and
+// never as a run — a task that warns and then succeeds is a success.
+func TestAlertsCountedBySeverity(t *testing.T) {
+	h, r := newTest(t, nil)
+	ctx := context.Background()
+	for _, sev := range []string{"warning", "warning", "critical"} {
+		if err := h.Handle(ctx, hook.Event{Phase: hook.PhaseAlert, Task: "Default:nightly", Cron: "0 3 * * *", Severity: sev}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := collect(t, r)
+	alerts := got["pm2_task_alerts_total"]
+	if n := sumBy(t, alerts, map[string]string{"task": "Default:nightly", "severity": "warning", "service": "pm2", "host": "liva"}); n != 2 {
+		t.Errorf("warning: want 2, got %d", n)
+	}
+	if n := sumBy(t, alerts, map[string]string{"severity": "critical"}); n != 1 {
+		t.Errorf("critical: want 1, got %d", n)
+	}
+	if _, ok := got["task_runs_total"]; ok {
+		t.Error("an alert must not count as a run")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/bizshuk/pm2/alert"
 	"github.com/bizshuk/pm2/model"
 )
 
@@ -224,6 +225,9 @@ func dispatch(req model.Request, m Manager) model.Response {
 		payload, _ := json.Marshal(m.ListWorkflows())
 		return model.Response{OK: true, Payload: payload}
 
+	case model.CmdAlert:
+		return dispatchAlert(req, m)
+
 	case model.CmdTaskRuns, model.CmdTaskLogs, model.CmdWorkflowRuns,
 		model.CmdWorkflowRunInfo, model.CmdWorkflowStageLog:
 		return dispatchInspection(req, m)
@@ -231,6 +235,21 @@ func dispatch(req model.Request, m Manager) model.Response {
 	default:
 		return model.Response{Error: fmt.Sprintf("unknown command: %s", req.Command)}
 	}
+}
+
+func dispatchAlert(req model.Request, m Manager) model.Response {
+	al, ok := m.(Alerter)
+	if !ok {
+		return model.Response{Error: "alerts not supported"}
+	}
+	var a alert.Alert
+	if err := json.Unmarshal(req.Payload, &a); err != nil {
+		return model.Response{Error: "invalid alert payload: " + err.Error()}
+	}
+	if err := al.RaiseAlert(a); err != nil {
+		return model.Response{Error: err.Error()}
+	}
+	return model.Response{OK: true}
 }
 
 func dispatchRemoteHub(req model.Request, m Manager) model.Response {

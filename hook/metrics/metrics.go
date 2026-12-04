@@ -48,6 +48,7 @@ type Handler struct {
 	runs        metric.Int64Counter
 	runDuration metric.Float64Histogram
 	restarts    metric.Int64Counter
+	alerts      metric.Int64Counter
 	ops         metric.Int64Counter
 	hooks       metric.Int64Counter
 	persist     metric.Int64Counter
@@ -105,6 +106,8 @@ func newHandler(cfg Config, provider *sdkmetric.MeterProvider, src Source) (*Han
 	h.runDuration, e = m.Float64Histogram("task_run_duration_seconds", metric.WithUnit("s"), metric.WithExplicitBucketBoundaries(runDurationBuckets...))
 	must(e)
 	h.restarts, e = m.Int64Counter("pm2_task_restarts_total", metric.WithDescription("Automatic restarts of supervised processes."))
+	must(e)
+	h.alerts, e = m.Int64Counter("pm2_task_alerts_total", metric.WithDescription("Alerts tasks raised about themselves, by severity."))
 	must(e)
 	h.ops, e = m.Int64Counter("pm2_registry_ops_total", metric.WithDescription("Operator changes to the task registry."))
 	must(e)
@@ -246,6 +249,8 @@ func (h *Handler) Handle(ctx context.Context, ev hook.Event) error {
 		h.mu.Unlock()
 	case hook.PhaseRestarting:
 		h.restarts.Add(ctx, 1, h.with(task))
+	case hook.PhaseAlert:
+		h.alerts.Add(ctx, 1, h.with(task, attribute.String("severity", ev.Severity)))
 	case hook.PhaseDaemonStart:
 		h.mu.Lock()
 		h.resurrected = int64(ev.Count)

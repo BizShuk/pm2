@@ -23,6 +23,13 @@ func TaskLogsDir(root string) string {
 	return filepath.Join(root, "tasks", "logs")
 }
 
+// SocketPath returns the daemon's Unix socket under the state root. The
+// CLI dials it, and the daemon hands it to every task it spawns
+// ($PM2_SOCKET) so the task can raise an alert.
+func SocketPath(root string) string {
+	return filepath.Join(root, "pm2.sock")
+}
+
 // TaskLogPath returns the stdout log path for a task name.
 func TaskLogPath(root, name string) string {
 	return filepath.Join(TaskLogsDir(root), NormalizeName(name)+".log")

@@ -43,7 +43,7 @@ var pm2Home = sync.OnceValue(func() string {
 })
 
 func socketPath() string {
-	return filepath.Join(pm2Home(), "pm2.sock")
+	return process.SocketPath(pm2Home())
 }
 
 // PM2Home returns the shared state directory used by CLI command packages.

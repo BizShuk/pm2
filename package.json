@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "go run . daemon start --foreground",
     "start": "pnpm run build && ./bin/pm2 daemon start --foreground",
-    "test": "go test ./...",
+    "test": "go test ./... && node --test alert/node/index.test.js",
     "build": "go build -o bin/pm2 .",
     "install": "go install .",
     "deploy": "pnpm run install && ./scripts/daemon.sh restart",

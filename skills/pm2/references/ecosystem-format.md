@@ -49,7 +49,8 @@ not ecosystem choices. The wizard neither prompts for nor emits them.
 
 Phase → list of shell commands, run by the daemon when the task reaches that
 phase. Allowed phases: `start`, `success`, `failed`, `skipped`, `end`,
-`restarting`, `errored`; anything else is a load error.
+`restarting`, `errored`, `alert` (the task raised one with `pm2 alert`);
+anything else is a load error.
 
 ```javascript
 hooks: {

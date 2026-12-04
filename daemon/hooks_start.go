@@ -10,6 +10,7 @@ import (
 	"github.com/bizshuk/pm2/hook/loki"
 	"github.com/bizshuk/pm2/hook/metrics"
 	"github.com/bizshuk/pm2/hook/shell"
+	"github.com/bizshuk/pm2/hook/slack"
 	"github.com/bizshuk/pm2/model"
 )
 
@@ -26,6 +27,10 @@ func (s *Server) startHooks() {
 	// User commands need no configuration: a task without `hooks:`
 	// simply has nothing to run.
 	bus.Register(shell.New(s.ProcessManager))
+
+	// Task alerts reach Slack directly. startNotifier ran first, and its
+	// notifier is a no-op until SLACK_* credentials exist.
+	bus.Register(slack.New(s.notifier))
 
 	if s.MetricsURL != "" {
 		h, err := metrics.New(context.Background(), metrics.Config{
