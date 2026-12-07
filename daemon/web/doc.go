@@ -34,10 +34,8 @@
 //
 // # Never serialise process.ProcessInfo
 //
-// ProcessInfo embeds process.AppConfig, which carries Env and — worse —
-// BaseEnv, a snapshot of the user's interactive shell environment taken
-// by the CLI at apply time. Marshalling one would publish every exported
-// token in the operator's shell profile. Every handler projects into the
+// ProcessInfo embeds process.AppConfig, which carries Env: whatever
+// an ecosystem file declares, secrets included. Every handler projects into the
 // view types in view.go, whose fields are listed one by one, and
 // TestTaskViewOmitsEnv exists to keep it that way.
 //

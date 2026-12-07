@@ -29,7 +29,7 @@ one-line explanation.
 | `script`       | string   | —                                 | Path or `$PATH`-resolvable command (required)         |
 | `args`         | string[] | `[]`                              | Arguments passed to the script                        |
 | `instances`    | int      | `1`                               | Number of process copies to spawn                     |
-| `env`          | object   | `{}`                              | Environment variables as key-value pairs              |
+| `env`          | object   | `{}`                              | Non-secret variables; saved in `dump.json`. Keep credentials in the shell profile or `~/.config/<app>/.env` |
 | `cron`         | string   | `""`                              | 5-field cron expression for a one-shot scheduled task |
 | `cron_restart` | string   | `""`                              | 5-field cron expression that restarts a running task  |
 | `watch`        | bool     | `false`                           | Restart on script file changes via fsnotify           |

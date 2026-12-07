@@ -112,7 +112,7 @@ func TestRegistrySnapshotIsIndependent(t *testing.T) {
 // later live mutations (the whole point of routing naked reads through it
 // rather than touching mp.Info.* directly), must report absence honestly,
 // and must deep-copy the slice/map-backed AppConfig fields so a caller
-// appending to the returned BaseEnv cannot corrupt the live entry.
+// appending to the returned Args cannot corrupt the live entry.
 func TestRegistrySnapshotOne(t *testing.T) {
 	r := NewProcessRegistry()
 
@@ -127,7 +127,7 @@ func TestRegistrySnapshotOne(t *testing.T) {
 	mp.Info.Status = process.StatusOnline
 	mp.Info.Restarts = 3
 	mp.Info.Version = "1.2.3"
-	mp.Info.BaseEnv = []string{"A=1", "B=2"}
+	mp.Info.Args = []string{"a", "b"}
 	mp.Info.Env = map[string]string{"K": "V"}
 	r.Add("Default:deep", mp)
 
@@ -139,8 +139,8 @@ func TestRegistrySnapshotOne(t *testing.T) {
 		info.Restarts != 3 || info.Version != "1.2.3" {
 		t.Fatalf("SnapshotOne returned wrong values: %+v", info)
 	}
-	if len(info.BaseEnv) != 2 || info.BaseEnv[0] != "A=1" {
-		t.Fatalf("BaseEnv not copied correctly: %+v", info.BaseEnv)
+	if len(info.Args) != 2 || info.Args[0] != "a" {
+		t.Fatalf("Args not copied correctly: %+v", info.Args)
 	}
 	if info.Env["K"] != "V" {
 		t.Fatalf("Env map not copied correctly: %+v", info.Env)
@@ -158,12 +158,12 @@ func TestRegistrySnapshotOne(t *testing.T) {
 			info.PID, info.Status, info.Restarts)
 	}
 
-	// 2. Slice fields are deep-copied: appending to the returned BaseEnv
-	//    must NOT mutate the live entry's BaseEnv.
-	info.BaseEnv = append(info.BaseEnv, "C=3")
+	// 2. Slice fields are deep-copied: appending to the returned Args
+	//    must NOT mutate the live entry's Args.
+	info.Args = append(info.Args, "c")
 	live, _ := r.SnapshotOne("Default:deep")
-	if len(live.BaseEnv) != 2 {
-		t.Fatalf("caller append to returned BaseEnv corrupted live entry: %+v", live.BaseEnv)
+	if len(live.Args) != 2 {
+		t.Fatalf("caller append to returned Args corrupted live entry: %+v", live.Args)
 	}
 
 	// 3. Concurrent reads (SnapshotOne) vs writes (UpdateInfo) stay

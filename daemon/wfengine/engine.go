@@ -17,6 +17,7 @@ import (
 	"github.com/bizshuk/pm2/cron"
 	"github.com/bizshuk/pm2/daemon/executor"
 	"github.com/bizshuk/pm2/hook"
+	"github.com/bizshuk/pm2/process"
 	"github.com/bizshuk/pm2/runhistory"
 	"github.com/bizshuk/pm2/workflow"
 )
@@ -62,6 +63,7 @@ type Engine struct {
 	tasks   TaskKeys
 	exec    *executor.Executor
 	history *runhistory.Store
+	environ func() []string // see SetEnviron
 
 	// scheduler is the engine's own, never the ProcessManager's.
 	// stopProcess removes scheduler entries by a flat string key, so
@@ -99,12 +101,20 @@ func New(homeDir string, tasks TaskKeys, history *runhistory.Store) *Engine {
 		tasks:     tasks,
 		exec:      executor.NewExecutor(homeDir),
 		history:   history,
+		environ:   os.Environ,
 		scheduler: cron.New(),
 
 		defs:     make(map[string]workflow.Config),
 		inflight: make(map[string]*activeRun),
 		watchers: make(map[string][]io.Closer),
 	}
+}
+
+// SetEnviron replaces the source of the environment a subtask inherits
+// (the daemon's own by default). Call it before Load: the field is read
+// without a lock by every run.
+func (e *Engine) SetEnviron(environ func() []string) {
+	e.environ = environ
 }
 
 // SetHooks installs the event bus. Call it before Load: the field is
@@ -473,7 +483,7 @@ func (e *Engine) persist(defs map[string]workflow.Config) error {
 	if err := os.MkdirAll(workflow.Dir(e.homeDir), 0o755); err != nil {
 		return fmt.Errorf("create task directory: %w", err)
 	}
-	if err := os.WriteFile(workflow.DumpPath(e.homeDir), data, 0o644); err != nil {
+	if err := process.WritePrivateFile(workflow.DumpPath(e.homeDir), data); err != nil {
 		return fmt.Errorf("write task dump: %w", err)
 	}
 	return nil

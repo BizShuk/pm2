@@ -159,7 +159,6 @@ func TestRenderEcosystemJSONOmitsRuntimeManagedFields(t *testing.T) {
 		Script:     "worker.js",
 		Version:    "1.2.3",
 		ConfigFile: "/tmp/ecosystem.config.js",
-		BaseEnv:    []string{"SECRET=value"},
 		Paused:     true,
 	}
 	app.Normalize("")
@@ -168,7 +167,7 @@ func TestRenderEcosystemJSONOmitsRuntimeManagedFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderEcosystemJSON: %v", err)
 	}
-	for _, excluded := range []string{`"version"`, `"config_file"`, `"base_env"`, `"paused"`} {
+	for _, excluded := range []string{`"version"`, `"config_file"`, `"paused"`} {
 		if strings.Contains(out, excluded) {
 			t.Errorf("runtime-managed field %s leaked into wizard JSON:\n%s", excluded, out)
 		}

@@ -71,6 +71,7 @@ type ManagedProcess struct {
 type ProcessManager struct {
 	reg       *ProcessRegistry
 	executor  *executor.Executor
+	environ   func() []string // see SetEnviron
 	logs      *logstream.Hub
 	nextID    int
 	homeDir   string
@@ -124,6 +125,7 @@ func NewProcessManager(homeDir string) *ProcessManager {
 		reg:          NewProcessRegistry(),
 		homeDir:      homeDir,
 		executor:     exec,
+		environ:      os.Environ,
 		logs:         logs,
 		scheduler:    cron.New(),
 		history:      history,
@@ -139,6 +141,17 @@ func NewProcessManager(homeDir string) *ProcessManager {
 	pm.workflows.SetOnStageFailure(pm.notifyStageFailure)
 	pm.workflows.SetHooks(pm.hooks)
 	return pm
+}
+
+// SetEnviron replaces the source of the environment that script tasks,
+// subtasks, and hook commands inherit (the daemon's own by default). It
+// is asked at each launch and its answer is never stored on a task, so
+// credentials in it reach neither dump file nor an RPC response. Call it
+// before anything launches.
+func (pm *ProcessManager) SetEnviron(environ func() []string) {
+	pm.environ = environ
+	pm.executor.SetEnviron(environ)
+	pm.workflows.SetEnviron(environ)
 }
 
 type logPublisherAdapter struct {
@@ -455,7 +468,7 @@ func (pm *ProcessManager) Save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(dumpPath, data, 0o644)
+	return process.WritePrivateFile(dumpPath, data)
 }
 
 // Resurrect reads <homeDir>/dump.json and starts every saved process.

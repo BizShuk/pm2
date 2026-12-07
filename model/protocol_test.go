@@ -77,7 +77,6 @@ func TestAppStartReqRoundTrip(t *testing.T) {
 			Watch:       true,
 			ConfigFile:  "/etc/pm2/ecosystem.js",
 			CWD:         "/srv/api",
-			BaseEnv:     []string{"PATH=/usr/bin", "HOME=/root"},
 		},
 		CronTriggered: true,
 	}
@@ -91,7 +90,6 @@ func TestAppStartReqRoundTrip(t *testing.T) {
 		`"cron_restart":"@every 1h"`,
 		`"cron_triggered":true`,
 		`"max_restarts":10`,
-		`"base_env":["PATH=/usr/bin","HOME=/root"]`,
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("missing tag %q in %s", want, data)
@@ -103,8 +101,7 @@ func TestAppStartReqRoundTrip(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	if back.Namespace != req.Namespace || back.Name != req.Name ||
-		back.CronTriggered != req.CronTriggered || back.MaxRestarts != req.MaxRestarts ||
-		len(back.BaseEnv) != len(req.BaseEnv) {
+		back.CronTriggered != req.CronTriggered || back.MaxRestarts != req.MaxRestarts {
 		t.Errorf("round-trip mismatch:\n  got  %+v\n  want %+v", back, *req)
 	}
 }

@@ -7,8 +7,7 @@ import (
 
 // renderedStage and renderedWorkflow are the user-authored projection of
 // a task with subtasks, mirroring renderedApp. Runtime-stamped fields —
-// ConfigFile, Version, Paused, and BaseEnv, the CLI's snapshot of the
-// operator's shell environment — are absent by construction: the wizard
+// ConfigFile, Version, and Paused — are absent by construction: the wizard
 // writes a file people read and commit, not a dump.
 type renderedStage struct {
 	Name     string            `json:"name"`

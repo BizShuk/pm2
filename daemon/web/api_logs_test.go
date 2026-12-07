@@ -268,7 +268,6 @@ func TestLogStreamTailReplayAndSnapshot(t *testing.T) {
 					Namespace: "Default",
 					Name:      "api",
 					Env:       map[string]string{"SECRET": "must-not-appear"},
-					BaseEnv:   []string{"TOKEN=must-not-appear"},
 				},
 				ID:        1,
 				Status:    process.StatusStopped,

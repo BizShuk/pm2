@@ -22,8 +22,7 @@ import (
 // `script` + `args` are joined into a single bash command line so that
 // shell metacharacters ($VAR, globs, pipes) are interpreted by the shell.
 //
-// `base` is the snapshot of the user's environment to inherit (the CLI
-// passes one in via req.BaseEnv; otherwise the daemon's own environ is used).
+// `base` is the environment to inherit, resolved by the caller at launch.
 // `extra` is req.Env (per-app overrides). `workDir` sets cmd.Dir and $PWD.
 func BuildCommand(script string, args, base []string, extra map[string]string, workDir string) *exec.Cmd {
 	shellCmd := strings.Join(append([]string{script}, args...), " ")

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -55,7 +54,6 @@ func TestDaemonStreamsLiveServiceLogsOverHTTP(t *testing.T) {
 		Script:     `printf 'chunk-no-nl'; sleep 0.1; printf 'chunk-err\n' >&2; sleep 0.15`,
 		ConfigFile: filepath.Join(dir, "ecosystem.config.js"),
 		CWD:        dir,
-		BaseEnv:    os.Environ(),
 	}}
 	if _, err := pm.StartApp(req); err != nil {
 		t.Fatalf("StartApp: %v", err)

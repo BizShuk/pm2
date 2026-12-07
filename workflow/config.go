@@ -170,11 +170,6 @@ type Config struct {
 	// task's hooks, told apart by the event's scope. Only the top level
 	// declares them — Stage rejects the key like any unknown one.
 	Hooks hook.Commands `json:"hooks,omitempty"`
-
-	// BaseEnv is the CLI's os.Environ() snapshot, stamped at apply time
-	// so a subtask script sees the user's PATH rather than the daemon's
-	// minimal environment. Never written by hand in a config file.
-	BaseEnv []string `json:"base_env,omitempty"`
 }
 
 // TopFields is every key a top-level task with subtasks may carry in an

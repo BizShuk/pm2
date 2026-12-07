@@ -10,16 +10,13 @@ import (
 
 // taskView is the secret-stripping boundary.
 //
-// process.ProcessInfo embeds process.AppConfig, which carries Env and
-// BaseEnv — the latter a snapshot of the user's interactive shell
-// environment, taken by the CLI at apply time and shipped to the daemon
-// so a task inherits the right PATH. Marshalling a ProcessInfo on this
-// port would publish every exported token in the operator's shell
-// profile to anyone who can reach it.
+// process.ProcessInfo embeds process.AppConfig, which carries Env —
+// whatever an ecosystem file declares, secrets included. Marshalling a
+// ProcessInfo on this port would publish it to anyone who can reach it.
 //
 // Fields are listed one by one, deliberately: a struct built by
 // subtraction goes wrong the next time ProcessInfo grows a field.
-// TestTaskViewOmitsEnv pins the two that must never appear.
+// TestTaskViewOmitsEnv pins that it never appears.
 type taskView struct {
 	ID             int       `json:"id"`
 	Namespace      string    `json:"namespace"`

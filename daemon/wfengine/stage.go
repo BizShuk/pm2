@@ -3,11 +3,12 @@ package wfengine
 import (
 	"context"
 	"fmt"
-	"github.com/bizshuk/pm2/alert"
-	"github.com/bizshuk/pm2/process"
 	"io"
 	"os"
 	"time"
+
+	"github.com/bizshuk/pm2/alert"
+	"github.com/bizshuk/pm2/process"
 
 	"github.com/bizshuk/pm2/daemon/executor"
 	"github.com/bizshuk/pm2/logfile"
@@ -20,7 +21,6 @@ type stageExec struct {
 	Script  string
 	Args    []string
 	Env     map[string]string
-	BaseEnv []string
 	CWD     string
 	Timeout time.Duration
 }
@@ -49,12 +49,12 @@ func (e *Engine) execStage(ctx context.Context, se stageExec, cfg workflow.Confi
 	}
 	defer out.Close()
 
-	cmd := executor.BuildCommand(se.Script, se.Args, se.BaseEnv, se.Env, se.CWD)
+	cmd := executor.BuildCommand(se.Script, se.Args, e.environ(), se.Env, se.CWD)
 	// The run's ancestry travels with the subtask, so a `pm2 task
 	// restart` inside its script reaches the daemon knowing where it
 	// came from.
 	// Appended last: a later duplicate wins in os/exec, so a chain the
-	// applying shell happened to carry in BaseEnv never shadows this one.
+	// inherited environment happens to carry never shadows this one.
 	cmd.Env = append(cmd.Env, workflow.ChainEnv+"="+workflow.EncodeChain(ar.ancestry()))
 	// Its identity and run, so `pm2 alert` (or package alert) inside the
 	// subtask is attributed to the subtask, not to its task.

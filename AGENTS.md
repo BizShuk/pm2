@@ -67,6 +67,8 @@ Import direction (no cycles):
 - `daemon/web` -> `process`, `runhistory` + stdlib — never `daemon`, and
   never `workflow` either: it declares its own `Backend` interface and
   view types so it compiles and is httptest-testable on its own
+- `daemon/shellenv` -> stdlib only; only `daemon` imports it, and hands
+  its `Environ` to the executor, the engine, and the shell hook
 - `network` -> (Manager interface in `network/manager.go`) — never imports `daemon`
 - `daemon` -> `executor`, `network`, `model`, `process`, `cron`, `logfile`
   (`logfile` only for the daemon's own rotating log — see `daemon/logging.go`)
@@ -263,6 +265,8 @@ pm2/
 │   │   ├── stage.go          one-shot spawn + Wait + ExitInfo + timeout
 │   │   ├── watch.go          watch on script-subtask files
 │   │   └── cron.go           its own scheduler; skip records
+│   ├── shellenv/             daemon/shellenv sub-package — the login shell's
+│   │                         environment, read at launch, memory only
 │   ├── web/                  daemon/web sub-package — the HTTP plane
 │   │   ├── doc.go            the unauthenticated-public decision, in full
 │   │   ├── backend.go        web.Backend + HistoryReader — import-cycle guard
@@ -834,7 +838,7 @@ list (script tasks first, as `pm2 apply` registers them).
   A subtask with no script is refused in the loop.
 - **The renderers project, never marshal.** `renderedWorkflow` /
   `renderedStage` list their fields one by one exactly as `renderedApp`
-  does, so `ConfigFile` and `BaseEnv` cannot reach a file people commit
+  does, so `ConfigFile` cannot reach a file people commit
   (`TestRenderedWorkflowOmitsRuntimeFields`). A subtask CWD equal to its
   task's is dropped rather than written back as a pin.
 
@@ -871,7 +875,7 @@ to be running.
   signalled process has none of its own; writing either as `0` would
   report every killed job as a success. Pinned by
   `TestExitCodeUnknownIsNotZero`.
-- Journals are `0600`, not `dump.json`'s `0644`: no other process reads
+- Journals are `0600`, like the dump files: no other process reads
   them, and they hold every command line pm2 ran.
 - No `fsync`. A per-minute cron task would mean a disk flush every
   minute forever for an observability artifact. `O_APPEND` + one
@@ -1002,7 +1006,7 @@ Boundaries:
 - **Identity is handed, not claimed by convention.** `executor.Start`
   and `wfengine.execStage` append `alert.Environ` — `PM2_TASK`,
   `PM2_SOCKET`, and for a subtask `PM2_RUN_ID` — *last*, so an identity
-  inherited through `BaseEnv` (a `pm2 apply` run from inside a task)
+  inherited from the daemon (auto-started from inside a task)
   never shadows the real one. A script task's run ID is assigned after
   the spawn, so `RaiseAlert` reads it off the registry entry instead
   (`runID` is immutable per entry, so the pointer read is race-free).
@@ -1054,10 +1058,8 @@ prints it.
 Five boundaries hold it in place:
 
 - **No handler serialises `process.ProcessInfo`.** It embeds
-  `AppConfig`, which carries `Env` and — worse — `BaseEnv`, a snapshot of
-  the user's interactive shell environment taken by the CLI at apply
-  time. Marshalling one would publish every exported token in the
-  operator's shell profile to the network. Handlers project into
+  `AppConfig`, which carries `Env`. Marshalling one would publish every
+  secret an ecosystem file declares to the network. Handlers project into
   `view.go`'s explicitly-listed fields; `TestTaskViewOmitsEnv` pins it.
   A struct built by subtraction would go wrong the next time
   `ProcessInfo` grows a field.
@@ -1109,10 +1111,32 @@ running folder and the value shown in `pm2 m`.
 Every other script — `/abs/path`, `~/bin/x`, a bare command (`go`), even
 `bin/x` or a bare name that happens to exist beside the config — is
 **kept as declared** and left to the spawned `bash -c`, which expands `~`
-and finds bare commands through the task's own `BaseEnv` PATH at launch.
+and finds bare commands through the PATH of the user's login shell at launch.
 Resolving at apply time made task identity depend on the applying shell:
 a second `pm2 apply` from a shell whose PATH found a different `go` hit
 "already exists with script" instead of replacing.
+
+### Inherited environment: asked for at launch, never stored
+
+A task inherits the environment of the user's interactive login shell,
+which `daemon/shellenv` reads (`$SHELL -l -i -c`) when the task launches.
+The CLI used to send its own `os.Environ()` with every apply, and the
+daemon kept it on the task: every exported token was copied once per task
+into a world-readable `dump.json`, and returned by `CmdList`.
+
+- **Nothing inherited is a field of `AppConfig` or `workflow.Config`.**
+  Both are persisted and sent over RPC. `SetEnviron` hands the executor,
+  the engine, and hook commands a function instead
+  (`TestShellCredentialReachesTaskButNotDump`).
+- **Credentials belong in the shell profile or the program's own
+  config** (`~/.config/<app>/.env`). A task's `env` is configuration and
+  is persisted as declared, which is why both dump files are `0600`.
+- **Rotation needs a task restart, not a daemon restart.** The answer is
+  cached for 10 s so a resurrect of many tasks runs one shell.
+- **Variables set only in the applying terminal do not reach a task.**
+  `FOO=1 pm2 apply` has no effect; declare `env`.
+- **A failing shell degrades.** The last good answer, then the daemon's
+  own environment, with a `WARN` in `daemon.log`.
 
 ### RPC protocol
 
@@ -1765,11 +1789,11 @@ supervises, and `pm2 logs monitor` offers only the latter for deletion.
   `renderedApp` / `renderedWorkflow` projections in `config/wizard`,
   whose fields are listed one by one — the same subtraction-versus-
   enumeration argument `daemon/web`'s `taskView` makes, and for the same
-  reason: `BaseEnv` is a snapshot of the operator's shell.
+  reason: a field the daemon stamps must not reach a committed file.
 - **No HTTP handler serialises `process.ProcessInfo` (or anything
   embedding `process.AppConfig`) directly.** Project into a view type in
   `daemon/web/view.go` with its fields listed one by one. `AppConfig`
-  carries `Env` and `BaseEnv`, and `daemon/web` is reachable from the
+  carries `Env`, and `daemon/web` is reachable from the
   network without authentication.
 - The web bind host is a flag, never a constant a handler can be talked
   out of, and never something a request can influence.

@@ -368,7 +368,6 @@ func (e *Engine) runStage(ctx context.Context, flat workflow.Config, st workflow
 		Script:  st.Script,
 		Args:    st.Args,
 		Env:     mergeEnv(flat.Env, st.Env),
-		BaseEnv: flat.BaseEnv,
 		CWD:     st.CWD,
 		Timeout: flat.TimeoutDuration(st),
 	}, flat, ar, idx, &result)

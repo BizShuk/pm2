@@ -3,7 +3,6 @@ package executor
 import (
 	"errors"
 	"fmt"
-	"github.com/bizshuk/pm2/alert"
 	"io"
 	"log/slog"
 	"os"
@@ -11,6 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/bizshuk/pm2/alert"
 
 	"github.com/bizshuk/pm2/logfile"
 	"github.com/bizshuk/pm2/model"
@@ -48,18 +49,26 @@ type LogPublisher interface {
 type Executor struct {
 	homeDir string
 	logPub  LogPublisher
+	environ func() []string
 }
 
 // NewExecutor returns a ready-to-use Executor rooted at homeDir
 // (the daemon state directory used to resolve default log paths).
 func NewExecutor(homeDir string) *Executor {
-	return &Executor{homeDir: homeDir}
+	return &Executor{homeDir: homeDir, environ: os.Environ}
 }
 
 // SetLogPublisher attaches a live log publisher to the Executor. Must be
 // called before Start is invoked concurrently.
 func (e *Executor) SetLogPublisher(pub LogPublisher) {
 	e.logPub = pub
+}
+
+// SetEnviron replaces the source of the environment a task inherits (the
+// daemon's own by default). It is read at each launch. Must be called
+// before Start is invoked concurrently.
+func (e *Executor) SetEnviron(environ func() []string) {
+	e.environ = environ
 }
 
 // HomeDir returns the daemon state directory passed to NewExecutor.
@@ -141,12 +150,6 @@ func (e *Executor) Start(req *model.AppStartReq, name string, onFileChanged func
 		return &StartResult{LogFile: logFile, ErrFile: errFile, CWD: workDir}, nil
 	}
 
-	// Prefer the CLI's environment snapshot; fall back to daemon's.
-	base := req.BaseEnv
-	if len(base) == 0 {
-		base = os.Environ()
-	}
-
 	ns := req.Namespace
 	if ns == "" {
 		ns = process.DefaultNamespace
@@ -158,7 +161,7 @@ func (e *Executor) Start(req *model.AppStartReq, name string, onFileChanged func
 		stderrW = &tapWriteCloser{dst: errF, pub: e.logPub, ns: ns, name: name, stream: string(logfile.StreamStderr)}
 	}
 
-	cmd := BuildCommand(req.Script, req.Args, base, req.Env, workDir)
+	cmd := BuildCommand(req.Script, req.Args, e.environ(), req.Env, workDir)
 	// The task's identity, so it can raise an alert without being told
 	// its own name. Its run ID is not known yet (the registry assigns it
 	// after the spawn); the daemon resolves it when an alert arrives.

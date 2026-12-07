@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -48,116 +47,61 @@ func newTestPM(t *testing.T, home string) *ProcessManager {
 	return pm
 }
 
-// TestBaseEnvSnapshotReachesProcess verifies that an env var present only in
-// req.BaseEnv (the CLI snapshot) — and absent from the daemon's own
-// environment — is passed through to the spawned process.
-//
-// The daemon always wraps script+args in `bash -c "<script> <args>"`, so
-// passing `Script="echo", Args=["$MARKER"]` results in bash executing
-// `echo $MARKER` — which expands $MARKER from the inherited environment and
-// writes the value to the daemon's stdout (captured via logFile).
-func TestBaseEnvSnapshotReachesProcess(t *testing.T) {
-	testDir := testDir(t)
-	pm := newTestPM(t, testDir)
-
-	const marker = "PM2_BASEENV_MARKER"
-	const want = "from_cli_snapshot"
-	if _, ok := os.LookupEnv(marker); ok {
-		t.Fatalf("%s must not be set in the daemon/test environment", marker)
-	}
-	outPath := filepath.Join(testDir, "env.out")
-
-	// Bash expands $MARKER in the env; redirect to outPath via shell.
-	req := &model.AppStartReq{
-		AppConfig: process.AppConfig{
-			Namespace: "Default",
-			Name:      "envcheck",
-			Script:    "echo",
-			Args:      []string{`$` + marker + ` > ` + outPath},
-			Instances: 1,
-			// Snapshot does NOT live in the daemon's os.Environ().
-			BaseEnv: append(os.Environ(), marker+"="+want),
-		},
+// TestShellCredentialReachesTaskButNotDump: a credential in the inherited
+// environment is seen by the task — first launch and resurrect alike —
+// while neither dump.json nor the task list carries it.
+func TestShellCredentialReachesTaskButNotDump(t *testing.T) {
+	home := testDir(t)
+	const token = "PM2_T_TOKEN"
+	outPath := filepath.Join(home, "env.out")
+	dumpPath := filepath.Join(home, "dump.json")
+	// A dump written before this change: world-readable, with a snapshot.
+	legacy := `[{"namespace":"Default","name":"envcheck","script":"echo $` + token + ` > ` + outPath +
+		`; sleep 30","base_env":["` + token + `=stale"]}]`
+	if err := os.WriteFile(dumpPath, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
-	if _, err := pm.StartApp(req); err != nil {
-		t.Fatalf("startApp failed: %v", err)
-	}
-
-	// Wait for the short-lived process to write the file.
-	var data []byte
-	for i := 0; i < 50; i++ {
-		if b, err := os.ReadFile(outPath); err == nil && len(b) > 0 {
-			data = b
-			break
+	for _, secret := range []string{"secret-one", "secret-rotated"} {
+		_ = os.Remove(outPath)
+		pm := newTestPM(t, home)
+		pm.SetEnviron(func() []string { return append(os.Environ(), token+"="+secret) })
+		if err := pm.Resurrect(); err != nil {
+			t.Fatalf("resurrect: %v", err)
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	got := strings.TrimSpace(string(data))
-	if got != want {
-		t.Fatalf("spawned process saw %s=%q, want %q (BaseEnv snapshot not applied)", marker, got, want)
-	}
-}
+		var got string
+		for range 100 {
+			if b, err := os.ReadFile(outPath); err == nil && len(b) > 0 {
+				got = strings.TrimSpace(string(b))
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if got != secret {
+			t.Fatalf("task saw %q, want %q", got, secret)
+		}
 
-// TestBaseEnvSurvivesRestartAndResurrect verifies the snapshot is stored on the
-// process and replayed by restartByName, and that it round-trips through
-// save/resurrect (so a daemon restart does not drop the user's PATH).
-func TestBaseEnvSurvivesRestartAndResurrect(t *testing.T) {
-	testDir := testDir(t)
-
-	const marker = "PM2_BASEENV_PERSIST"
-	const want = "snapshot_value"
-	snapshot := append(os.Environ(), marker+"="+want)
-
-	pm := newTestPM(t, testDir)
-	req := &model.AppStartReq{
-		AppConfig: process.AppConfig{
-			Namespace: "Default",
-			Name:      "persistcheck",
-			Script:    "sleep",
-			Args:      []string{"30"},
-			Instances: 1,
-			BaseEnv:   snapshot,
-		},
+		if err := pm.Save(); err != nil {
+			t.Fatalf("save: %v", err)
+		}
+		dump, err := os.ReadFile(dumpPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list, err := json.Marshal(pm.ListAll())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, data := range map[string]string{"dump.json": string(dump), "task list": string(list)} {
+			if strings.Contains(data, secret) || strings.Contains(data, "base_env") {
+				t.Errorf("%s carries the inherited environment", name)
+			}
+		}
+		if fi, err := os.Stat(dumpPath); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("dump.json mode = %v (err %v), want 0600", fi.Mode().Perm(), err)
+		}
+		_ = pm.StopByName("envcheck")
 	}
-	if _, err := pm.StartApp(req); err != nil {
-		t.Fatalf("startApp failed: %v", err)
-	}
-
-	// 1. Stored on the running process.
-	info, ok := pm.reg.SnapshotOne("Default:persistcheck")
-	if !ok || !envHas(info.BaseEnv, marker, want) {
-		t.Fatalf("BaseEnv not stored on ProcessInfo")
-	}
-
-	// 2. Replayed by restart.
-	if err := pm.RestartByName("persistcheck"); err != nil {
-		t.Fatalf("restart failed: %v", err)
-	}
-	info, ok = pm.reg.SnapshotOne("Default:persistcheck")
-	if !ok || !envHas(info.BaseEnv, marker, want) {
-		t.Fatalf("BaseEnv lost after restart")
-	}
-
-	// 3. Round-trips through save/resurrect into a fresh server.
-	if err := pm.Save(); err != nil {
-		t.Fatalf("save failed: %v", err)
-	}
-	_ = pm.StopByName("persistcheck")
-
-	pm2 := newTestPM(t, testDir)
-	if err := pm2.Resurrect(); err != nil {
-		t.Fatalf("resurrect failed: %v", err)
-	}
-	info2, ok2 := pm2.reg.SnapshotOne("Default:persistcheck")
-	if !ok2 || !envHas(info2.BaseEnv, marker, want) {
-		t.Fatalf("BaseEnv lost across save/resurrect")
-	}
-	_ = pm2.StopByName("persistcheck")
-}
-
-func envHas(env []string, key, val string) bool {
-	return slices.Contains(env, key+"="+val)
 }
 
 // pauseState atomically reads the (Status, paused) pair for a process
@@ -308,13 +252,14 @@ func TestVersionStateInheritance(t *testing.T) {
 }
 
 // TestCWDInjectedAsPWD verifies $PWD seen by the spawned process matches the
-// configured CWD, even though the BaseEnv snapshot carries a different PWD.
+// configured CWD, even though the inherited environment carries a different PWD.
 func TestCWDInjectedAsPWD(t *testing.T) {
 	testDir := testDir(t)
 	workDir := filepath.Join(testDir, "work")
 	_ = os.MkdirAll(workDir, 0o755)
 
 	pm := newTestPM(t, testDir)
+	pm.SetEnviron(func() []string { return append(os.Environ(), "PWD=/tmp/some/other/dir") })
 	outPath := filepath.Join(testDir, "pwd.out")
 	// Bash expands $PWD in the env; redirect to outPath via shell.
 	req := &model.AppStartReq{
@@ -325,8 +270,6 @@ func TestCWDInjectedAsPWD(t *testing.T) {
 			Args:      []string{"$PWD > " + outPath},
 			Instances: 1,
 			CWD:       workDir,
-			// Snapshot deliberately carries a stale PWD.
-			BaseEnv: append(os.Environ(), "PWD=/tmp/some/other/dir"),
 		},
 	}
 	if _, err := pm.StartApp(req); err != nil {
@@ -1830,7 +1773,6 @@ func TestConcurrentRestartDoesNotRaceOnMpInfo(t *testing.T) {
 				_ = info.ErrorFile
 				_ = info.ConfigFile
 				_ = info.CWD
-				_ = info.BaseEnv
 				_ = info.Status
 				_ = info.PID
 				_ = info.Restarts

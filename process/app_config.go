@@ -29,11 +29,6 @@ type AppConfig struct {
 	Version     string            `json:"version"`      // Default: "-"
 	ConfigFile  string            `json:"config_file"`  // Default: "<cwd>/ecosystem.config.js"
 	CWD         string            `json:"cwd"`          // Working directory when the process is spawned
-	// BaseEnv is a snapshot of the CLI process environment (os.Environ()).
-	// The CLI runs in the user's interactive shell, so this carries the full
-	// PATH (and anything exported via .bashrc/.profile) through to the daemon,
-	// which would otherwise spawn with its own minimal environment.
-	BaseEnv []string `json:"base_env,omitempty"`
 	// Paused indicates the process (typically a cron task) was deliberately
 	// suspended via `pm2 task pause`. Persisted across save/resurrect so a daemon
 	// restart does not silently re-enable a cron schedule the user paused.

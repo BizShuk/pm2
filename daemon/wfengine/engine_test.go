@@ -363,16 +363,16 @@ func TestStageTimeoutKillsTheProcessGroup(t *testing.T) {
 	t.Errorf("grandchild %d survived the stage; the process group was not signalled", pid)
 }
 
-// TestBaseEnvReachesTheStage: without it a stage script runs with the
+// TestEnvironReachesTheStage: without it a stage script runs with the
 // daemon's minimal PATH rather than the user's.
-func TestBaseEnvReachesTheStage(t *testing.T) {
+func TestEnvironReachesTheStage(t *testing.T) {
 	e, _ := newTestEngine(t, nil)
+	e.SetEnviron(func() []string { return []string{"PM2_WF_MARKER=from-environ"} })
 	outFile := filepath.Join(t.TempDir(), "marker")
 
 	cfg := workflow.Config{
 		Namespace: "ci", Name: "env",
-		BaseEnv: []string{"PM2_WF_MARKER=from-base-env"},
-		Env:     map[string]string{"WORKFLOW_LEVEL": "yes"},
+		Env: map[string]string{"WORKFLOW_LEVEL": "yes"},
 		Stages: []workflow.Stage{{
 			Name:   "echo",
 			Script: fmt.Sprintf(`echo "$PM2_WF_MARKER/$WORKFLOW_LEVEL/$STAGE_LEVEL" > %s`, outFile),
@@ -389,8 +389,8 @@ func TestBaseEnvReachesTheStage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read marker: %v", err)
 	}
-	if got := strings.TrimSpace(string(data)); got != "from-base-env/yes/yes" {
-		t.Errorf("env layering: want %q, got %q", "from-base-env/yes/yes", got)
+	if got := strings.TrimSpace(string(data)); got != "from-environ/yes/yes" {
+		t.Errorf("env layering: want %q, got %q", "from-environ/yes/yes", got)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/bizshuk/pm2/daemon/network"
 	"github.com/bizshuk/pm2/daemon/remote"
+	"github.com/bizshuk/pm2/daemon/shellenv"
 	"github.com/bizshuk/pm2/daemon/web"
 )
 
@@ -90,6 +91,7 @@ func (s *Server) Listen(socketPath string) error {
 	defer installLogOrWarn(s.homeDir)()
 	slog.Info("daemon listening", "socketPath", socketPath)
 
+	s.SetEnviron(shellenv.New().Environ)
 	s.StartMetricsCollector()
 	s.pruneHistory()
 	s.startNotifier()

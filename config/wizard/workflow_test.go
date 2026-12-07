@@ -151,15 +151,13 @@ func TestRenderedTaskReloads(t *testing.T) {
 	}
 }
 
-// TestRenderedWorkflowOmitsRuntimeFields pins the same boundary
-// daemon/web's taskView pins: BaseEnv is a snapshot of the operator's
-// shell, and it must never reach a file people commit.
+// TestRenderedWorkflowOmitsRuntimeFields pins that fields the
+// daemon stamps never reach a file people commit.
 func TestRenderedWorkflowOmitsRuntimeFields(t *testing.T) {
 	doc := Ecosystem{Workflows: []workflow.Config{{
 		Namespace:  "Test_CI",
 		Name:       "Build - Daily",
 		ConfigFile: "/tmp/other/ecosystem.config.js",
-		BaseEnv:    []string{"AWS_SECRET_ACCESS_KEY=hunter2"},
 		Stages:     []workflow.Stage{{Name: "unit", Script: "make"}},
 	}}}
 
@@ -168,7 +166,7 @@ func TestRenderedWorkflowOmitsRuntimeFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderEcosystemJSON: %v", err)
 	}
-	for _, leak := range []string{"hunter2", "base_env", "config_file"} {
+	for _, leak := range []string{"config_file"} {
 		if strings.Contains(js, leak) || strings.Contains(jsonOut, leak) {
 			t.Errorf("output leaks %q:\n%s\n%s", leak, js, jsonOut)
 		}

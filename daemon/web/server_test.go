@@ -130,10 +130,9 @@ func TestTasksStableOrder(t *testing.T) {
 
 // TestTaskViewOmitsEnv is the most important test in this package.
 //
-// process.ProcessInfo embeds AppConfig, which carries Env and BaseEnv —
-// the latter a snapshot of the user's interactive shell environment.
-// Marshalling one on a port reachable from other machines would publish
-// every exported token in the operator's shell profile.
+// process.ProcessInfo embeds AppConfig, which carries Env. Marshalling
+// one on a port reachable from other machines would publish every secret
+// an ecosystem file declares.
 func TestTaskViewOmitsEnv(t *testing.T) {
 	backend := &stubBackend{tasks: []process.ProcessInfo{{
 		AppConfig: process.AppConfig{
@@ -141,7 +140,6 @@ func TestTaskViewOmitsEnv(t *testing.T) {
 			Name:      "api",
 			Script:    "./bin/api",
 			Env:       map[string]string{"DATABASE_PASSWORD": "hunter2"},
-			BaseEnv:   []string{"AWS_SECRET_ACCESS_KEY=super-secret-value", "PATH=/usr/bin"},
 		},
 		ID: 1, PID: 42, Status: process.StatusOnline,
 	}}}
@@ -150,8 +148,7 @@ func TestTaskViewOmitsEnv(t *testing.T) {
 
 	for _, forbidden := range []string{
 		"DATABASE_PASSWORD", "hunter2",
-		"AWS_SECRET_ACCESS_KEY", "super-secret-value",
-		"base_env", `"env"`,
+		`"env"`,
 	} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("response leaked %q:\n%s", forbidden, body)

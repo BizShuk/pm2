@@ -32,7 +32,6 @@ func TestStartTimestampsAndRotatesManagedOutput(t *testing.T) {
 		Script:      `printf 'out one\nout two\n'; printf 'err one\n' >&2`,
 		ConfigFile:  filepath.Join(dir, "ecosystem.config.js"),
 		CWD:         dir,
-		BaseEnv:     os.Environ(),
 		MaxRestarts: 1,
 	}}
 
@@ -123,7 +122,6 @@ func TestStartStreamsUnbufferedOutputInRealTime(t *testing.T) {
 		Script:     `printf 'part1'; sleep 0.2; printf 'part2\n' >&2`,
 		ConfigFile: filepath.Join(dir, "ecosystem.config.js"),
 		CWD:        dir,
-		BaseEnv:    os.Environ(),
 	}}
 
 	result, err := exec.Start(req, "streamer", nil)

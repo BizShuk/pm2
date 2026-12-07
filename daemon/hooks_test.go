@@ -124,8 +124,7 @@ func TestShellHookRunsOnFailure(t *testing.T) {
 	out := filepath.Join(home, "hook.json")
 	req := &model.AppStartReq{AppConfig: process.AppConfig{
 		Name: "job", Script: "exit 2", Cron: "@every 1h", CWD: home,
-		BaseEnv: os.Environ(),
-		Hooks:   hook.Commands{hook.PhaseFailed: {"cat > hook.json"}},
+		Hooks: hook.Commands{hook.PhaseFailed: {"cat > hook.json"}},
 	}}
 	if _, err := pm.StartApp(req); err != nil {
 		t.Fatalf("StartApp: %v", err)

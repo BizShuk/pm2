@@ -490,7 +490,8 @@ pm2 s
 ```
 
 Persists the current process list to `~/.config/pm2/dump.json`, including all fields
-needed to restore processes exactly (`cron_restart`, `env`, `args`, etc.).
+needed to restore processes exactly (`cron_restart`, `env`, `args`, etc.). The inherited shell environment is not saved;
+it is read again from your login shell at each launch.
 
 ### `pm2 resurrect` / `pm2 r`
 

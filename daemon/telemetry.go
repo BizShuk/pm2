@@ -92,13 +92,15 @@ func (pm *ProcessManager) MetricsSnapshot() metrics.Snapshot {
 // HookTarget satisfies shell.Lookup: the commands a task declared for
 // phase, with the cwd and environment its own runs get.
 func (pm *ProcessManager) HookTarget(task string, phase hook.Phase) (shell.Target, bool) {
+	var target shell.Target
 	if info, ok := pm.reg.SnapshotOne(task); ok {
-		cmds := info.Hooks[phase]
-		return shell.Target{Commands: cmds, CWD: info.CWD, BaseEnv: info.BaseEnv, Env: info.Env}, len(cmds) > 0
+		target = shell.Target{Commands: info.Hooks[phase], CWD: info.CWD, Env: info.Env}
+	} else if cfg, ok := pm.workflows.Definition(task); ok {
+		target = shell.Target{Commands: cfg.Hooks[phase], CWD: cfg.CWD, Env: cfg.Env}
 	}
-	if cfg, ok := pm.workflows.Definition(task); ok {
-		cmds := cfg.Hooks[phase]
-		return shell.Target{Commands: cmds, CWD: cfg.CWD, BaseEnv: cfg.BaseEnv, Env: cfg.Env}, len(cmds) > 0
+	if len(target.Commands) == 0 {
+		return shell.Target{}, false
 	}
-	return shell.Target{}, false
+	target.BaseEnv = pm.environ()
+	return target, true
 }

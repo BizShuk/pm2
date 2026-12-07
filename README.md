@@ -785,6 +785,19 @@ again.
 | `pm2 task stop` (any exit code)     | No restart — `stopping` flag suppresses it   |
 | `cron_restart` fires           | Forced restart regardless of current status  |
 
+### Environment and credentials
+
+A task inherits the environment of your login shell, read each time the task
+launches. Credentials are never copied into `dump.json`, so keep them in one of:
+
+- your shell profile (`export API_KEY=...`), or
+- the program's own configuration, such as `~/.config/<app>/.env`.
+
+After changing one, run `pm2 task restart <task>`; wait 10 seconds if another
+task has just launched. Values written in an ecosystem file's `env` are saved
+in `dump.json` (mode `0600`), so do not put credentials there. A variable set
+only in the terminal that runs `pm2 apply` does not reach the task.
+
 ### Slack failure notifications
 
 When `SLACK_BOT_TOKEN` and `SLACK_CHANNEL_ID` (or `SLACK_WEBHOOK_URL` as a
