@@ -162,7 +162,7 @@ while read -r local_ref local_sha _remote_ref remote_sha; do
 
 	if git push --quiet "$remote" "refs/tags/${tag}"; then
 		note "已推送 ${tag} 至 ${remote}"
-		"$notify" "$(git rev-parse --show-toplevel)" "${tag} Released" || true
+		"$notify" "$(git rev-parse --show-toplevel)" "${tag} Released" "pre-push" "release-tag" || true
 	else
 		note "推送 ${tag} 失敗；tag 留在本地，可稍後手動 git push ${remote} ${tag}"
 	fi

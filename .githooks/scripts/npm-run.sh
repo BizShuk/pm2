@@ -55,10 +55,10 @@ mkdir -p "$log_dir"
 	echo "=== $(date '+%F %T') pnpm run ${script} ==="
 	if pnpm run "$script"; then
 		echo "=== ok: pnpm run ${script} ==="
-		"$notify" "$repo_dir" "$done_msg"
+		"$notify" "$repo_dir" "$done_msg" "pre-push" "npm-${script}"
 	else
 		echo "=== FAILED ($?): pnpm run ${script} ==="
-		"$notify" "$repo_dir" "⚠️ pnpm run ${script} failed, log: ${log/#"$HOME"/$tilde}"
+		"$notify" "$repo_dir" "⚠️ pnpm run ${script} failed, log: ${log/#"$HOME"/$tilde}" "pre-push" "npm-${script}"
 	fi
 ) </dev/null >>"$log" 2>&1 &
 disown
