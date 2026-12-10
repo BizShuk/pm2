@@ -8,7 +8,8 @@ import (
 )
 
 // Task names follow `<Purpose> - <Frequency>`: every Purpose word starts
-// upper-case (or with a digit), and the Frequency is one of TaskFrequencies.
+// upper-case (or with a digit), and the Frequency is one of TaskFrequencies
+// or a time period like `5h` or `10m`.
 // Example: `Classify Photo - Daily`.
 
 const (
@@ -27,7 +28,7 @@ var TaskFrequencies = []string{
 }
 
 var taskNamePattern = regexp.MustCompile(
-	`^[A-Z0-9]\S*( [A-Z0-9]\S*)* - (` + strings.Join(TaskFrequencies, "|") + `)$`,
+	`^[A-Z0-9]\S*( [A-Z0-9]\S*)* - (` + strings.Join(TaskFrequencies, "|") + `|[1-9][0-9]*[smhdw])$`,
 )
 
 // ValidateTaskName rejects a name outside `<Purpose> - <Frequency>`.
@@ -40,7 +41,7 @@ func ValidateTaskName(name string) error {
 	}
 	return fmt.Errorf(
 		"task name %q must be `<Purpose> - <Frequency>` "+
-			"(Purpose in Capital Case, Frequency one of %s), e.g. `Classify Photo - Daily`",
+			"(Purpose in Capital Case, Frequency one of %s, or a period like `5h`, `10m`), e.g. `Classify Photo - Daily`",
 		name, strings.Join(TaskFrequencies, ", "),
 	)
 }

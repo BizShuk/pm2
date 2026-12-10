@@ -3,8 +3,27 @@ package process
 import "testing"
 
 func TestValidateTaskName(t *testing.T) {
-	valid := []string{"Classify Photo - Daily", "LLM Proxy - Always", "Unit Tests - On Demand", "3DSimulator Build - Hourly"}
-	invalid := []string{"api", "ocr_agent Classify Photo - Daily", "Classify photo - Daily", "Classify Photo - Yearly", "Classify Photo-Daily"}
+	valid := []string{
+		"Classify Photo - Daily",
+		"LLM Proxy - Always",
+		"Unit Tests - On Demand",
+		"3DSimulator Build - Hourly",
+		"Sync Cache - 5h",
+		"Health Check - 10m",
+		"Heartbeat - 30s",
+		"Cleanup - 2d",
+		"Report - 1w",
+	}
+	invalid := []string{
+		"api",
+		"ocr_agent Classify Photo - Daily",
+		"Classify photo - Daily",
+		"Classify Photo - Yearly",
+		"Classify Photo-Daily",
+		"Sync Cache - 0m",
+		"Sync Cache - 5x",
+		"Sync Cache - -5m",
+	}
 	for _, n := range valid {
 		if err := ValidateTaskName(n); err != nil {
 			t.Errorf("ValidateTaskName(%q) = %v, want nil", n, err)
