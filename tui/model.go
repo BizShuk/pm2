@@ -185,7 +185,7 @@ func (m Model) applyRefresh(msg refreshMsg) (tea.Model, tea.Cmd) {
 	m.allWorkflows = msg.workflows
 	m.recomputeNamespaces()
 	m.applyNamespaceFilter()
-	m.sortProcs()
+	m.sortProcs(-1)
 	m.selectSubject(subject)
 	m.clampStage()
 	m.updated = time.Now()
@@ -383,7 +383,7 @@ func (m *Model) cycleNamespace(delta int) {
 		m.nsCursor += n
 	}
 	m.applyNamespaceFilter()
-	m.sortProcs()
+	m.sortProcs(-1)
 	m.selected = max(0, min(m.selected, m.rowCount()-1))
 	m.stageFocus = false
 	m.clampStage()
@@ -396,8 +396,7 @@ func (m *Model) sortProcs(prevSelectedID ...int) {
 	selectedID := -1
 	if len(prevSelectedID) > 0 {
 		selectedID = prevSelectedID[0]
-	}
-	if selectedID == -1 && m.selected >= 0 && m.selected < len(m.procs) {
+	} else if m.selected >= 0 && m.selected < len(m.procs) {
 		selectedID = m.procs[m.selected].ID
 	}
 

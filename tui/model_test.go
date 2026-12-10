@@ -728,3 +728,29 @@ func TestArrowKeysWorkOnEmptyFilteredList(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteTaskKeepsCursorIndex(t *testing.T) {
+	m := New("sock", true)
+	m.SortBy = SortByName
+	res, _ := m.Update(refreshMsg{procs: []process.ProcessInfo{
+		{AppConfig: process.AppConfig{Name: "alpha"}, ID: 1},
+		{AppConfig: process.AppConfig{Name: "beta"}, ID: 2},
+		{AppConfig: process.AppConfig{Name: "delta"}, ID: 4},
+		{AppConfig: process.AppConfig{Name: "gamma"}, ID: 3},
+	}})
+	m = res.(Model)
+	m.selected = 1 // "beta" (ID 2)
+
+	// Simulate refresh after "beta" is deleted, with daemon returning
+	// remaining processes in unsorted order where "alpha" happens to be at index 1.
+	res, _ = m.Update(refreshMsg{procs: []process.ProcessInfo{
+		{AppConfig: process.AppConfig{Name: "gamma"}, ID: 3},
+		{AppConfig: process.AppConfig{Name: "alpha"}, ID: 1},
+		{AppConfig: process.AppConfig{Name: "delta"}, ID: 4},
+	}})
+	m = res.(Model)
+
+	if m.selected != 1 {
+		t.Errorf("selected = %d (%q), want 1 (delta)", m.selected, m.procs[m.selected].Name)
+	}
+}
