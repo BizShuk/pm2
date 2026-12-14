@@ -499,9 +499,8 @@ func TestCycleNamespaceWraps(t *testing.T) {
 	}
 }
 
-// TestLeftRightArrowSwitchesNamespace sends bubble tea key events for
-// the actual ←/→ arrow keys and confirms nsCursor + m.procs both
-// update. Uses the same KeyMsg shape the runtime produces.
+// TestLeftRightArrowSwitchesNamespace: ←/→ move the namespace chip.
+// Tab folds a project instead.
 func TestLeftRightArrowSwitchesNamespace(t *testing.T) {
 	m := New("sock", false)
 	m.SortBy = SortByName
@@ -516,7 +515,6 @@ func TestLeftRightArrowSwitchesNamespace(t *testing.T) {
 		t.Fatalf("setup: All-view should show 2 procs, got %d", len(m.procs))
 	}
 
-	// Press Right → "dev"
 	res, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
 	m = res.(Model)
 	if m.namespaces[m.nsCursor] != "dev" {
@@ -526,7 +524,6 @@ func TestLeftRightArrowSwitchesNamespace(t *testing.T) {
 		t.Errorf("after →: procs=%v, want [b]", m.procs)
 	}
 
-	// Press Right again → "prod"
 	res, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
 	m = res.(Model)
 	if m.namespaces[m.nsCursor] != "prod" {
@@ -536,7 +533,6 @@ func TestLeftRightArrowSwitchesNamespace(t *testing.T) {
 		t.Errorf("after →: procs=%v, want [a]", m.procs)
 	}
 
-	// Press Left → "dev"
 	res, _ = m.Update(tea.KeyMsg{Type: tea.KeyLeft})
 	m = res.(Model)
 	if m.namespaces[m.nsCursor] != "dev" {

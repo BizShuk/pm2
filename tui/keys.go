@@ -7,6 +7,7 @@ import (
 
 	"github.com/bizshuk/pm2/model"
 	"github.com/bizshuk/pm2/process"
+	"github.com/bizshuk/pm2/tui/views"
 	"github.com/bizshuk/pm2/workflow"
 )
 
@@ -33,13 +34,25 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	// Namespace switching is intentionally available even when the
 	// current filter has zero rows — otherwise a user could get stuck
-	// on an empty namespace with no way back.
+	// on an empty namespace with no way back. Tab folds a project.
 	case "left":
 		m.cycleNamespace(-1)
 		return m, m.followCursor()
 	case "right":
 		m.cycleNamespace(+1)
 		return m, m.followCursor()
+	case "tab":
+		m.toggleFold()
+		return m, m.followCursor()
+	}
+	if row, ok := views.RowAt(m.visibleRows(), m.selected); ok && row.Folded {
+		switch msg.String() {
+		case "up", "k":
+			return m, m.moveCursor(-1)
+		case "down", "j":
+			return m, m.moveCursor(+1)
+		}
+		return m, nil
 	}
 	if _, ok := m.selectedFlow(); ok {
 		return m.handleWorkflowKey(msg)
@@ -91,11 +104,23 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // moveCursor moves the row cursor over processes and workflows alike.
 // A new row starts outside the stage layer.
 func (m *Model) moveCursor(delta int) tea.Cmd {
-	next := m.selected + delta
-	if next < 0 || next >= m.rowCount() {
+	rows := m.visibleRows()
+	at := -1
+	for i, row := range rows {
+		if row.Full == m.selected {
+			at = i
+			break
+		}
+	}
+	if at < 0 {
+		m.snapVisible()
+		return m.followCursor()
+	}
+	next := at + delta
+	if next < 0 || next >= len(rows) {
 		return nil
 	}
-	m.selected = next
+	m.selected = rows[next].Full
 	m.stageFocus, m.stageSelected = false, 0
 	return m.followCursor()
 }

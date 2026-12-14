@@ -1,6 +1,7 @@
 package views
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -45,6 +46,9 @@ func RenderLayout(ctx ViewContext) string {
 // a process's fields, or a workflow's fields and stages — above its log
 // tail when height allows. Pure function — see ViewContext.
 func RenderRightPane(ctx ViewContext, w, h int) string {
+	if row, ok := RowAt(VisibleRows(ctx.Procs, ctx.Workflows, ctx.Folded), ctx.Selected); ok && row.Folded {
+		return renderFoldDetail(ctx, row, w, h)
+	}
 	if wf, ok := ctx.SelectedWorkflow(); ok {
 		detail := RenderWorkflowDetail(wf, w, ctx.StageFocus, ctx.StageSelected)
 		title, empty := workflowLogTitle(wf, ctx.StageFocus, ctx.StageSelected)
@@ -66,6 +70,23 @@ func RenderRightPane(ctx ViewContext, w, h int) string {
 		return RenderLogs(p.Name, ctx.Logs, noLogEntries, w, h)
 	}
 	return withLogs(RenderDetail(p, w), p.Name, ctx.Logs, noLogEntries, w, h)
+}
+
+// renderFoldDetail lists the tasks hidden inside a collapsed project.
+func renderFoldDetail(ctx ViewContext, row Row, w, h int) string {
+	var names []string
+	for _, p := range ctx.Procs {
+		if GroupKey(p.Namespace, p.Name) == row.Key {
+			names = append(names, p.Name)
+		}
+	}
+	for _, wf := range ctx.Workflows {
+		if GroupKey(wf.Namespace, wf.Name) == row.Key {
+			names = append(names, wf.Name)
+		}
+	}
+	body := fmt.Sprintf("%s  %d tasks\n\n%s", row.Project, row.Count, strings.Join(names, "\n"))
+	return lipgloss.NewStyle().Width(w).Height(h).Padding(1, 2).Render(body)
 }
 
 // withLogs stacks the log tail under a detail block, giving it whatever

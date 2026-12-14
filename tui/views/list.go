@@ -36,12 +36,14 @@ func RenderLeftPane(ctx ViewContext, w, h int) string {
 		nameW = 5
 	}
 
+	visibleRows := VisibleRows(ctx.Procs, ctx.Workflows, ctx.Folded)
 	var rows []string
-	for i, p := range ctx.Procs {
-		rows = append(rows, renderProcessRow(p, nameW, w, i == ctx.Selected))
-	}
-	for i, wf := range ctx.Workflows {
-		rows = append(rows, renderWorkflowRow(wf, nameW, w, len(ctx.Procs)+i == ctx.Selected))
+	selectedVisual := 0
+	for i, row := range visibleRows {
+		if row.Full == ctx.Selected {
+			selectedVisual = i
+		}
+		rows = append(rows, renderListRow(ctx, row, nameW, w))
 	}
 	if len(rows) == 0 {
 		label := "no tasks"
@@ -53,14 +55,45 @@ func RenderLeftPane(ctx ViewContext, w, h int) string {
 
 	visible := max(h-1, 0)
 	start := 0
-	if ctx.Selected >= visible {
-		start = ctx.Selected - visible + 1
+	if selectedVisual >= visible {
+		start = selectedVisual - visible + 1
 	}
 	rows = rows[min(start, len(rows)):]
 	for len(rows) < visible {
 		rows = append(rows, blank)
 	}
 	return hdr + "\n" + strings.Join(rows[:visible], "\n")
+}
+
+func renderListRow(ctx ViewContext, row Row, nameW, w int) string {
+	selected := row.Full == ctx.Selected
+	if row.Folded {
+		return renderFoldRow(row, nameW, w, selected)
+	}
+	if row.Full < len(ctx.Procs) {
+		return renderProcessRow(ctx.Procs[row.Full], nameW, w, selected)
+	}
+	return renderWorkflowRow(ctx.Workflows[row.Full-len(ctx.Procs)], nameW, w, selected)
+}
+
+func renderFoldRow(row Row, nameW, w int, selected bool) string {
+	mark := ">"
+	name := CropRight(row.Project, nameW)
+	count := fmt.Sprintf("%d", row.Count)
+	var line string
+	if selected {
+		nameSt := lipgloss.NewStyle().Bold(true).Foreground(theme.SelName)
+		countSt := lipgloss.NewStyle().Foreground(theme.SelText)
+		line = fmt.Sprintf("%s %s %s", mark, nameSt.Width(nameW).Render(name), countSt.Render(count))
+	} else {
+		line = fmt.Sprintf("%s %-*s %s", mark, nameW, name,
+			lipgloss.NewStyle().Foreground(theme.Muted).Render(count))
+	}
+	st := lipgloss.NewStyle().Width(w).Padding(0, 1)
+	if selected {
+		st = st.Background(theme.SelBg)
+	}
+	return st.Render(line)
 }
 
 func renderProcessRow(p process.ProcessInfo, nameW, w int, selected bool) string {

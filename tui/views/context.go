@@ -50,6 +50,9 @@ type ViewContext struct {
 	LogFocus      bool      // hide detail block; show only log tail at full height
 	Searching     bool      // `/` prompt is open; the query edits on each key
 	Search        string    // subsequence filter; empty means the full namespace list
+	// Folded projects draw as one summary row. Empty means every project
+	// is open.
+	Folded map[string]bool
 }
 
 // SelectedProc returns the process row under the cursor, if it is one.

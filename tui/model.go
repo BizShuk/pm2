@@ -97,6 +97,9 @@ type Model struct {
 	// place until Esc.
 	searching bool
 	query     string
+	// folded projects are collapsed to one summary row. Absent means
+	// open, so the list starts fully unfolded.
+	folded map[string]bool
 }
 
 func New(socket string, detail bool) Model {
@@ -192,6 +195,7 @@ func (m Model) applyRefresh(msg refreshMsg) (tea.Model, tea.Cmd) {
 	m.applyNamespaceFilter()
 	m.sortProcs(-1)
 	m.selectSubject(subject)
+	m.snapVisible()
 	m.clampStage()
 	m.updated = time.Now()
 	if m.Detail {
@@ -394,6 +398,7 @@ func (m *Model) cycleNamespace(delta int) {
 	m.applyNamespaceFilter()
 	m.sortProcs(-1)
 	m.selected = max(0, min(m.selected, m.rowCount()-1))
+	m.snapVisible()
 	m.stageFocus = false
 	m.clampStage()
 }
@@ -501,5 +506,6 @@ func (m Model) View() string {
 		LogFocus:      m.logFocus,
 		Searching:     m.searching,
 		Search:        m.query,
+		Folded:        m.folded,
 	})
 }
