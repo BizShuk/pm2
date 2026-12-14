@@ -123,3 +123,15 @@ func daemonAnswers(sock string) bool {
 	var resp model.Response
 	return model.ReadJSON(conn, &resp) == nil && resp.OK
 }
+
+func TestBindCreatesSocketDir(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "run", "pm2.sock")
+	ln, err := Bind(sock)
+	if err != nil {
+		t.Fatalf("Bind must create the socket dir: %v", err)
+	}
+	defer ln.Close()
+	if _, err := os.Stat(filepath.Join(filepath.Dir(sock), lockFile)); err != nil {
+		t.Fatalf("daemon.lock must sit beside the socket: %v", err)
+	}
+}

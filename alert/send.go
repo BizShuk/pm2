@@ -25,7 +25,7 @@ type response struct {
 	Error string `json:"error,omitempty"`
 }
 
-// SocketPath is $PM2_SOCKET, else ~/.config/pm2/pm2.sock.
+// SocketPath is $PM2_SOCKET, else ~/.config/pm2/run/pm2.sock.
 func SocketPath() (string, error) {
 	if p := os.Getenv(EnvSocket); p != "" {
 		return p, nil
@@ -34,7 +34,7 @@ func SocketPath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("locate pm2 socket: %w", err)
 	}
-	return filepath.Join(home, ".config", "pm2", "pm2.sock"), nil
+	return filepath.Join(home, ".config", "pm2", "run", "pm2.sock"), nil
 }
 
 // Send delivers a to the local daemon. Task and RunID default to the

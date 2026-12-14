@@ -989,7 +989,7 @@ launchctl load ~/Library/LaunchAgents/com.shuk.pm2.plist   # macOS
 
 ```tree
 ~/.config/pm2/
-├── pm2.sock            Unix socket — CLI ↔ daemon RPC
+├── run/pm2.sock        Unix socket — CLI ↔ daemon RPC (daemon.lock beside it)
 ├── dump.json           saved process list (pm2 save / resurrect)
 ├── daemon.stopped      marker written by pm2 daemon stop
 ├── logs/               the daemon's own log, not the tasks'

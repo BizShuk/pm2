@@ -13,7 +13,7 @@ const SEVERITIES = ['info', 'warning', 'critical'];
 const DEFAULT_TIMEOUT_MS = 5000;
 
 function socketPath() {
-  return process.env.PM2_SOCKET || path.join(os.homedir(), '.config', 'pm2', 'pm2.sock');
+  return process.env.PM2_SOCKET || path.join(os.homedir(), '.config', 'pm2', 'run', 'pm2.sock');
 }
 
 /**

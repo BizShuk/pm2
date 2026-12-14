@@ -23,11 +23,12 @@ func TaskLogsDir(root string) string {
 	return filepath.Join(root, "tasks", "logs")
 }
 
-// SocketPath returns the daemon's Unix socket under the state root. The
+// SocketPath returns the daemon's Unix socket under the state root's run/
+// directory (runtime files, gosdk config layout); daemon.lock sits beside it. The
 // CLI dials it, and the daemon hands it to every task it spawns
 // ($PM2_SOCKET) so the task can raise an alert.
 func SocketPath(root string) string {
-	return filepath.Join(root, "pm2.sock")
+	return filepath.Join(root, "run", "pm2.sock")
 }
 
 // TaskLogPath returns the stdout log path for a task name.

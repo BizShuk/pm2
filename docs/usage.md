@@ -28,7 +28,7 @@ State directory: `~/.config/pm2/`
 
 ```tree
 ~/.config/pm2/
-├── pm2.sock          # Unix socket for CLI ↔ daemon RPC
+├── run/pm2.sock      # Unix socket for CLI ↔ daemon RPC (daemon.lock beside it)
 ├── dump.json         # saved process list (pm2 save)
 ├── daemon.stopped    # marker written by pm2 daemon stop
 ├── logs/             # the daemon's own log

@@ -33,7 +33,7 @@ flowchart TD
         PM -->|"Save / Resurrect"| D
     end
 
-    C -- "JSON over ~/.config/pm2/pm2.sock" --> N
+    C -- "JSON over ~/.config/pm2/run/pm2.sock" --> N
 ```
 
 `sysmon` sits beside that flow rather than inside it: it reads the OS
@@ -1140,7 +1140,7 @@ into a world-readable `dump.json`, and returned by `CmdList`.
 
 ### RPC protocol
 
-Newline-delimited JSON over a Unix socket (`~/.config/pm2/pm2.sock`).
+Newline-delimited JSON over a Unix socket (`~/.config/pm2/run/pm2.sock`).
 `model.SendRequest()` dials, sends one `Request`, reads one `Response`, closes.
 No persistent connection — each CLI invocation is a fresh dial.
 
@@ -1312,7 +1312,7 @@ pm2 daemon as root — is the wrong one, and expensively so:
 
 - `executor.BuildCommand` sets only `Setpgid`, never a `Credential`, so
   every managed task would inherit root along with the daemon.
-- `~/.config/pm2/pm2.sock`, `dump.json` and every task log would become
+- `~/.config/pm2/run/pm2.sock`, `dump.json` and every task log would become
   root-owned, and an ordinary `pm2 list` could not open the socket.
 - `pm2 startup` installs a LaunchAgent in the user domain, so the whole
   supervision contract would have to be rewritten too.
@@ -1582,8 +1582,9 @@ caller always picks an explicit verb.
 
 ```tree
 ~/.config/pm2/
-├── pm2.sock        Unix socket (handed to every task as $PM2_SOCKET)
-├── daemon.lock     flock held by the running daemon (singleton guard)
+├── run/
+│   ├── pm2.sock    Unix socket (handed to every task as $PM2_SOCKET)
+│   └── daemon.lock flock held by the running daemon (singleton guard)
 ├── dump.json       serialised []process.AppConfig (pm2 save / resurrect)
 ├── daemon.stopped  marker that disables silent auto-spawn
 ├── logs/           the daemon's own log — pm2 writes these

@@ -7,7 +7,7 @@ set -euo pipefail
 
 PM2_BIN="${PM2_BIN:-pm2}"
 PM2_HOME="${HOME}/.config/pm2"
-PM2_SOCK="${PM2_HOME}/pm2.sock"
+PM2_SOCK="${PM2_HOME}/run/pm2.sock"
 
 is_running() {
     "$PM2_BIN" daemon status 2>/dev/null | grep -q "status:[[:space:]]*running"

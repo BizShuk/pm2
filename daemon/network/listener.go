@@ -43,6 +43,9 @@ var ErrDaemonAlreadyRunning = errors.New("daemon already running")
 // If the listen call itself fails (e.g. permission denied), the
 // original error is wrapped with %w so callers can errors.Is it.
 func Bind(socketPath string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(socketPath), 0o700); err != nil {
+		return nil, fmt.Errorf("create socket dir: %w", err)
+	}
 	lock, err := acquireLock(filepath.Join(filepath.Dir(socketPath), lockFile))
 	if err != nil {
 		return nil, err
