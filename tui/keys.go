@@ -11,6 +11,19 @@ import (
 )
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// The prompt owns every key except ctrl+c. Checked first so `q`
+	// types a letter instead of quitting, and so Esc can clear a kept
+	// filter even when the visible list is empty.
+	if m.searching {
+		return m.handleSearchKey(msg)
+	}
+	if msg.String() == "/" {
+		m.searching = true
+		return m, nil
+	}
+	if msg.String() == "esc" && m.query != "" {
+		return m.clearSearch()
+	}
 	switch msg.String() {
 	case "q", "ctrl+c":
 		return m, tea.Quit

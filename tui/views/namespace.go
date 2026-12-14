@@ -8,6 +8,46 @@ import (
 	"github.com/bizshuk/pm2/tui/theme"
 )
 
+// renderBanner is the one row under the title. A search takes that row
+// instead of stacking a second bar, so the body height stays put.
+func renderBanner(ctx ViewContext, w int) string {
+	if ctx.Searching {
+		return RenderSearchBar(ctx, w)
+	}
+	return RenderNamespaceBar(ctx, w)
+}
+
+// RenderSearchBar draws the `/` query in the namespace row. While the
+// prompt is open the cursor is a trailing underscore and Enter is
+// advertised; a kept filter shows only how to clear it.
+func RenderSearchBar(ctx ViewContext, w int) string {
+	hint := "esc clear"
+	if ctx.Searching {
+		hint = "enter keep   esc clear"
+	}
+	cursor := ""
+	if ctx.Searching {
+		cursor = "_"
+	}
+	avail := w - 2 // Padding(0, 1) on each side
+	if avail < 1 {
+		avail = 1
+	}
+	hintW := screen.StringWidth(hint)
+	room := avail - hintW - screen.StringWidth("/") - screen.StringWidth(cursor) - 1
+	if room < 1 {
+		room = 1
+	}
+	line := "/" + Crop(ctx.Search, room) + cursor
+	gap := avail - screen.StringWidth(line) - hintW
+	if gap < 1 {
+		gap = 1
+	}
+	text := lipgloss.NewStyle().Foreground(theme.Text).Render(line)
+	mute := lipgloss.NewStyle().Foreground(theme.Muted).Render(strings.Repeat(" ", gap) + hint)
+	return lipgloss.NewStyle().Background(theme.HdrBg).Width(w).MaxHeight(1).Padding(0, 1).Render(text + mute)
+}
+
 // RenderNamespaceBar renders the one-row namespace switcher rendered
 // between the header and the process list. The cursor chip is
 // highlighted; when the chip strip is wider than the screen, a window

@@ -44,7 +44,11 @@ func RenderLeftPane(ctx ViewContext, w, h int) string {
 		rows = append(rows, renderWorkflowRow(wf, nameW, w, len(ctx.Procs)+i == ctx.Selected))
 	}
 	if len(rows) == 0 {
-		rows = append(rows, lipgloss.NewStyle().Width(w).Padding(0, 1).Foreground(theme.Muted).Render("no tasks"))
+		label := "no tasks"
+		if ctx.Search != "" {
+			label = "no match for /" + ctx.Search
+		}
+		rows = append(rows, lipgloss.NewStyle().Width(w).Padding(0, 1).Foreground(theme.Muted).Render(label))
 	}
 
 	visible := max(h-1, 0)
@@ -344,10 +348,10 @@ func RenderWideTable(ctx ViewContext) string {
 		body := lipgloss.NewStyle().Width(ctx.Width).Height(ctx.Height-3).
 			Align(lipgloss.Center, lipgloss.Center).
 			Foreground(theme.Muted).
-			Render("No tasks running\nrun config: pm2 task start [ecosystem.config.js]")
+			Render(emptyWide(ctx))
 		return lipgloss.JoinVertical(lipgloss.Left,
 			RenderHeader(ctx),
-			RenderNamespaceBar(ctx, ctx.Width),
+			renderBanner(ctx, ctx.Width),
 			body,
 			RenderFooter(ctx))
 	}
@@ -368,7 +372,14 @@ func RenderWideTable(ctx ViewContext) string {
 
 	return lipgloss.JoinVertical(lipgloss.Left,
 		RenderHeader(ctx),
-		RenderNamespaceBar(ctx, ctx.Width),
+		renderBanner(ctx, ctx.Width),
 		body,
 		RenderFooter(ctx))
+}
+
+func emptyWide(ctx ViewContext) string {
+	if ctx.Search != "" {
+		return "no match for /" + ctx.Search
+	}
+	return "No tasks running\nrun config: pm2 task start [ecosystem.config.js]"
 }

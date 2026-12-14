@@ -36,7 +36,7 @@ func RenderLayout(ctx ViewContext) string {
 	body := lipgloss.JoinHorizontal(lipgloss.Top, left, div, right)
 	return lipgloss.JoinVertical(lipgloss.Left,
 		RenderHeader(ctx),
-		RenderNamespaceBar(ctx, ctx.Width),
+		renderBanner(ctx, ctx.Width),
 		body,
 		RenderFooter(ctx))
 }
@@ -52,8 +52,12 @@ func RenderRightPane(ctx ViewContext, w, h int) string {
 	}
 	p, ok := ctx.SelectedProc()
 	if !ok {
+		msg := "no tasks\nrun config: pm2 task start [ecosystem.config.js]"
+		if ctx.Search != "" {
+			msg = "no match for /" + ctx.Search
+		}
 		return lipgloss.NewStyle().Width(w).Padding(1, 2).Foreground(theme.Muted).
-			Render("no tasks\nrun config: pm2 task start [ecosystem.config.js]")
+			Render(msg)
 	}
 	if ctx.LogFocus {
 		// In log-focus mode the detail block is hidden and the log tail

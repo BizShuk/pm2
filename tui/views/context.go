@@ -48,6 +48,8 @@ type ViewContext struct {
 	Notice        string    // transient action failure notice
 	Detail        bool      // two-pane (true) vs wide-table (false)
 	LogFocus      bool      // hide detail block; show only log tail at full height
+	Searching     bool      // `/` prompt is open; the query edits on each key
+	Search        string    // subsequence filter; empty means the full namespace list
 }
 
 // SelectedProc returns the process row under the cursor, if it is one.

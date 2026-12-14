@@ -27,5 +27,8 @@ func RenderHeader(ctx ViewContext) string {
 			fmt.Sprintf("  %d processes · %s", len(ctx.Procs), ctx.Updated.Format("15:04:05")),
 		)
 	}
+	if ctx.Search != "" && !ctx.Searching {
+		info += lipgloss.NewStyle().Foreground(theme.Muted).Render("  /" + ctx.Search)
+	}
 	return lipgloss.NewStyle().Background(theme.HdrBg).Width(ctx.Width).Padding(0, 1).Render(name + info)
 }

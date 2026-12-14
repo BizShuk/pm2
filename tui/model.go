@@ -92,6 +92,11 @@ type Model struct {
 	hostMetrics *sysmon.Collector
 	SortBy      SortField
 	notice      string // transient message from the last action (e.g. a failure)
+	// searching is the `/` prompt. query is the subsequence filter: it
+	// narrows the list while the prompt is open, and Enter leaves it in
+	// place until Esc.
+	searching bool
+	query     string
 }
 
 func New(socket string, detail bool) Model {
@@ -366,6 +371,10 @@ func (m *Model) applyNamespaceFilter() {
 			m.flows = append(m.flows, wf)
 		}
 	}
+	if m.query != "" {
+		m.procs = filterProcs(m.procs, m.query)
+		m.flows = filterFlows(m.flows, m.query)
+	}
 	m.selected = max(0, min(m.selected, m.rowCount()-1))
 }
 
@@ -490,5 +499,7 @@ func (m Model) View() string {
 		Notice:        m.notice,
 		Detail:        m.Detail,
 		LogFocus:      m.logFocus,
+		Searching:     m.searching,
+		Search:        m.query,
 	})
 }
