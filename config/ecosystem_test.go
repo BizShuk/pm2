@@ -54,7 +54,7 @@ func TestLoadOptionalField(t *testing.T) {
 	jsPath := filepath.Join(dir, "ecosystem.config.js")
 	js := `module.exports = { apps: [
     { name: "Daily Report - Daily", script: "/bin/echo" },
-    { name: "Planner - On Demand", script: "/bin/echo", optional: true }
+    { name: "Agent Planner - On Demand", script: "/bin/echo", optional: true }
 ] };`
 	if err := os.WriteFile(jsPath, []byte(js), 0o644); err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestLoadOptionalField(t *testing.T) {
 	jsonPath := filepath.Join(dir, "ecosystem.config.json")
 	jsonSrc := `{"apps":[
     {"name":"Daily Report - Daily","script":"/bin/echo"},
-    {"name":"Planner - On Demand","script":"/bin/echo","optional":true}
+    {"name":"Agent Planner - On Demand","script":"/bin/echo","optional":true}
 ]}`
 	if err := os.WriteFile(jsonPath, []byte(jsonSrc), 0o644); err != nil {
 		t.Fatal(err)
@@ -96,9 +96,9 @@ func TestLoadOptionalField(t *testing.T) {
 
 const treeFixtureJS = `module.exports = {
     apps: [
-        { name: "Api - Always", script: "./bin/api" },
+        { name: "Pm2 Api - Always", script: "./bin/api" },
         {
-            name: "Nightly - Daily",
+            name: "Ci Nightly - Daily",
             namespace: "Test_CI",
             cron: "0 2 * * *",
             timeout: "30m",
@@ -117,9 +117,9 @@ const treeFixtureJS = `module.exports = {
 
 const treeFixtureJSON = `{
     "apps": [
-        { "name": "Api - Always", "script": "./bin/api" },
+        { "name": "Pm2 Api - Always", "script": "./bin/api" },
         {
-            "name": "Nightly - Daily",
+            "name": "Ci Nightly - Daily",
             "namespace": "Test_CI",
             "cron": "0 2 * * *",
             "timeout": "30m",
@@ -180,7 +180,7 @@ func TestAppsEntriesAreSortedByKind(t *testing.T) {
 		t.Fatalf("want 1 script task and 1 task with subtasks, got %d and %d", len(cfg.Apps), len(cfg.Workflows))
 	}
 	nightly := cfg.Workflows[0]
-	if nightly.Key() != "Test_CI:Nightly - Daily" || nightly.ConfigFile != path || nightly.CWD != dir {
+	if nightly.Key() != "Test_CI:Ci Nightly - Daily" || nightly.ConfigFile != path || nightly.CWD != dir {
 		t.Errorf("task: got key=%q file=%q cwd=%q", nightly.Key(), nightly.ConfigFile, nightly.CWD)
 	}
 	if want := filepath.Join(dir, "scripts/pull.sh"); nightly.Stages[0].Script != want {
@@ -198,13 +198,13 @@ func TestInvalidTreeFailsAtLoad(t *testing.T) {
 	tests := []struct {
 		name, body, want string
 	}{
-		{"cron on a subtask", `{ name: "W - Daily", subtasks: [{ name: "s", script: "x", cron: "* * * * *" }] }`, "cron cannot be set on a subtask"},
-		{"script on a task with subtasks", `{ name: "W - Daily", script: "x", subtasks: [{ name: "s", script: "x" }] }`, "script cannot be set on a task with subtasks"},
-		{"max_restarts on a task with subtasks", `{ name: "W - Daily", max_restarts: 3, subtasks: [{ name: "s", script: "x" }] }`, "max_restarts"},
-		{"a group with a script", `{ name: "W - Daily", subtasks: [{ name: "g", script: "x", subtasks: [{ name: "s", script: "x" }] }] }`, "mutually exclusive"},
+		{"cron on a subtask", `{ name: "Pm2 W - Daily", subtasks: [{ name: "s", script: "x", cron: "* * * * *" }] }`, "cron cannot be set on a subtask"},
+		{"script on a task with subtasks", `{ name: "Pm2 W - Daily", script: "x", subtasks: [{ name: "s", script: "x" }] }`, "script cannot be set on a task with subtasks"},
+		{"max_restarts on a task with subtasks", `{ name: "Pm2 W - Daily", max_restarts: 3, subtasks: [{ name: "s", script: "x" }] }`, "max_restarts"},
+		{"a group with a script", `{ name: "Pm2 W - Daily", subtasks: [{ name: "g", script: "x", subtasks: [{ name: "s", script: "x" }] }] }`, "mutually exclusive"},
 		{"slash in a name", `{ name: "W/x - Daily", subtasks: [{ name: "s", script: "x" }] }`, "must not contain"},
-		{"depends_on on a script task", `{ name: "W - Daily", script: "x", depends_on: [] }`, "depends_on only applies to a subtask"},
-		{"key shared with a script task", `{ name: "W - Daily", script: "x" }, { name: "W - Daily", subtasks: [{ name: "s", script: "x" }] }`, "declared twice"},
+		{"depends_on on a script task", `{ name: "Pm2 W - Daily", script: "x", depends_on: [] }`, "depends_on only applies to a subtask"},
+		{"key shared with a script task", `{ name: "Pm2 W - Daily", script: "x" }, { name: "Pm2 W - Daily", subtasks: [{ name: "s", script: "x" }] }`, "declared twice"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -225,13 +225,13 @@ func TestInvalidTreeFailsAtLoad(t *testing.T) {
 func TestAppsOnlyConfigUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFixture(t, dir, "ecosystem.config.js",
-		`module.exports = { apps: [{ name: "Api - Always", script: "./bin/api" }] };`)
+		`module.exports = { apps: [{ name: "Pm2 Api - Always", script: "./bin/api" }] };`)
 
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if len(cfg.Apps) != 1 || cfg.Apps[0].Name != "Api - Always" {
+	if len(cfg.Apps) != 1 || cfg.Apps[0].Name != "Pm2 Api - Always" {
 		t.Errorf("apps: got %#v", cfg.Apps)
 	}
 	if cfg.Workflows != nil {

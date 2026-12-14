@@ -20,8 +20,8 @@ func loadJSONConfig(t *testing.T, body string) (*EcosystemConfig, error) {
 
 func TestHooksLoadOnBothKinds(t *testing.T) {
 	cfg, err := loadJSONConfig(t, `{"apps":[
-	  {"name":"Backup - Daily","script":"true","cron":"0 3 * * *","hooks":{"failed":["./page.sh"]}},
-	  {"name":"ETL - Daily","cron":"0 4 * * *","hooks":{"end":["echo done"]},"subtasks":[{"name":"a","script":"true"}]}
+	  {"name":"Pm2 Backup - Daily","script":"true","cron":"0 3 * * *","hooks":{"failed":["./page.sh"]}},
+	  {"name":"Pm2 ETL - Daily","cron":"0 4 * * *","hooks":{"end":["echo done"]},"subtasks":[{"name":"a","script":"true"}]}
 	]}`)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -36,8 +36,8 @@ func TestHooksLoadOnBothKinds(t *testing.T) {
 
 func TestHooksRejectedOnSubtaskAndUnknownPhase(t *testing.T) {
 	for name, body := range map[string]string{
-		"subtask": `{"apps":[{"name":"ETL - Daily","subtasks":[{"name":"a","script":"true","hooks":{"failed":["x"]}}]}]}`,
-		"phase":   `{"apps":[{"name":"Backup - Daily","script":"true","hooks":{"deleted":["x"]}}]}`,
+		"subtask": `{"apps":[{"name":"Pm2 ETL - Daily","subtasks":[{"name":"a","script":"true","hooks":{"failed":["x"]}}]}]}`,
+		"phase":   `{"apps":[{"name":"Pm2 Backup - Daily","script":"true","hooks":{"deleted":["x"]}}]}`,
 	} {
 		_, err := loadJSONConfig(t, body)
 		if err == nil || !strings.Contains(err.Error(), "hooks") {

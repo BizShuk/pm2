@@ -288,7 +288,7 @@ External Go services can consume the same typed stream through
 channels. Each `Entry` includes `Time`, `AppName`, `Stream`, and `Message`;
 `Entry.String()` produces the terminal format above.
 
-Managed stdout and stderr lines use a `[YYYY-MM-DD HH:MM:SS] ` prefix. Every
+Managed stdout and stderr lines use a `[YYYY-MM-DD HH:MM:SS]` prefix. Every
 task writes to `~/.config/pm2/tasks/logs/<task-name>.log` and
 `<task-name>.err`; older leading date blocks move to
 `<task-name>.<YYYY-MM-DD>.log` and `<task-name>.<YYYY-MM-DD>.err` beside them.
@@ -701,7 +701,7 @@ still ignores keys pm2 does not know at all, as it always has.)
 
 | Field | Type | Script task | Task with subtasks | Subtask |
 | --- | --- | --- | --- | --- |
-| `name` | string | required; `<Purpose> - <Frequency>` | required; `<Purpose> - <Frequency>` | default `subtask-N`; unique among siblings |
+| `name` | string | required; `<Project> <Purpose> - <Frequency>` | required; `<Project> <Purpose> - <Frequency>` | default `subtask-N`; unique among siblings |
 | `namespace` | string | default `"Default"` (Capital Case) | default `"Default"` (Capital Case) | ✗ (the task's) |
 | `script` | string | required | ✗ | required unless `subtasks` |
 | `subtasks` | []subtask | — (its presence makes the other kind) | required, ≥ 1 | makes it a group; excludes `script` |
@@ -721,8 +721,9 @@ still ignores keys pm2 does not know at all, as it always has.)
 | `version` | string | probed from `package.json` | probed from `package.json` above `cwd` | ✗ |
 | `config_file` | string | auto-set | auto-set | ✗ |
 
-A task's name follows `<Purpose> - <Frequency>` (Purpose in Capital Case,
-Frequency one of Hourly, Daily, Weekly, Monthly, Always, On Demand), and no
+A task's name follows `<Project> <Purpose> - <Frequency>` (Project is the
+first Capital Case word, Purpose is the rest, Frequency one of Hourly,
+Daily, Weekly, Monthly, Always, On Demand, or a period like `5h`), and no
 task or subtask name may contain `/` — it joins a subtask to its parent in a
 full name. Two tasks of either kind may not share `namespace:name`.
 
@@ -733,9 +734,9 @@ full name. Two tasks of either kind may not share `namespace:name`.
 ```javascript
 module.exports = {
     apps: [
-        { name: "Api - Always", script: "./bin/api" },
+        { name: "Pm2 Api - Always", script: "./bin/api" },
         {
-            name: "Nightly - Daily",        // required
+            name: "Ci Nightly - Daily",     // required; <Project> <Purpose> - <Frequency>
             namespace: "CI",                // default "Default", Capital Case
             cron: "0 2 * * *",              // optional schedule
             timeout: "30m",                 // default ceiling per subtask
@@ -831,7 +832,7 @@ A subtask emits the same phases under its full name (`NS:task/sub`) with
 
 ```javascript
 {
-    name: "Backup - Daily",
+    name: "Pm2 Backup - Daily",
     script: "./backup.sh",
     cron: "0 3 * * *",
     hooks: {

@@ -271,7 +271,7 @@ module.exports = {
         // Flow:  snapshot ──> restore
         // Roll production back to the previous release on demand.
         {
-            name: "Rollback - On Demand",
+            name: "Ci Rollback - On Demand",
             namespace: "CI",
             optional: true,
             cwd: "/srv/app",

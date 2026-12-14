@@ -168,9 +168,9 @@ Every entry of `apps:` is a task. An entry with `subtasks` instead of a
 ```javascript
 module.exports = {
     apps: [
-        { name: "Api - Always", script: "./bin/api" },
+        { name: "Pm2 Api - Always", script: "./bin/api" },
         {
-            name: "Nightly - Daily",  // required; <Purpose> - <Frequency>
+            name: "Ci Nightly - Daily",  // required; <Project> <Purpose> - <Frequency>
             namespace: "CI",          // default "Default", Capital Case
             cron: "0 2 * * *",        // optional schedule — only a top-level task has one
             timeout: "30m",           // default ceiling for each subtask
@@ -335,27 +335,27 @@ External Go services can follow the same files without invoking the CLI:
 
 ```go
 sources := []logfile.Source{{
-	AppName: "api-server",
-	Path:    "/path/to/daemon.log",
-	Stream:  logfile.StreamStdout,
+ AppName: "api-server",
+ Path:    "/path/to/daemon.log",
+ Stream:  logfile.StreamStdout,
 }}
 entries, errs := logfile.Follow(ctx, sources)
 
 for entries != nil || errs != nil {
-	select {
-	case entry, ok := <-entries:
-		if !ok {
-			entries = nil
-			continue
-		}
-		fmt.Println(entry.String())
-	case err, ok := <-errs:
-		if !ok {
-			errs = nil
-			continue
-		}
-		handle(err)
-	}
+ select {
+ case entry, ok := <-entries:
+  if !ok {
+   entries = nil
+   continue
+  }
+  fmt.Println(entry.String())
+ case err, ok := <-errs:
+  if !ok {
+   errs = nil
+   continue
+  }
+  handle(err)
+ }
 }
 ```
 

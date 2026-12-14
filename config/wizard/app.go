@@ -31,7 +31,7 @@ func DefaultApp() process.AppConfig {
 		Version:   DefaultVersion,
 		Optional:  true,
 	}
-	app.Name = formatWizardName(app.Name, app)
+	app.Name = formatWizardName(defaultProject, defaultPurpose, app)
 	app.Normalize("")
 	return app
 }
@@ -45,12 +45,19 @@ func askOneApp(reader *bufio.Reader, output io.Writer) (process.AppConfig, error
 	}
 	app.Namespace = namespaceOptions[namespaceChoice-1]
 
-	app.Name, err = promptLine(reader, output, "Purpose", defaultName)
+	project, err := promptLine(reader, output, "Project", defaultProject)
 	if err != nil {
 		return app, err
 	}
-	if app.Name == "" {
-		app.Name = defaultName
+	if project == "" {
+		project = defaultProject
+	}
+	purpose, err := promptLine(reader, output, "Purpose", defaultPurpose)
+	if err != nil {
+		return app, err
+	}
+	if purpose == "" {
+		purpose = defaultPurpose
 	}
 	app.Script, err = promptLine(reader, output, "Script", defaultScript)
 	if err != nil {
@@ -97,7 +104,7 @@ func askOneApp(reader *bufio.Reader, output io.Writer) (process.AppConfig, error
 		return app, err
 	}
 	app.Optional = optionalChoice == 1
-	app.Name = formatWizardName(app.Name, app)
+	app.Name = formatWizardName(project, purpose, app)
 	app.Version = DefaultVersion
 	return app, nil
 }

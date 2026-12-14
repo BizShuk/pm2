@@ -254,7 +254,7 @@ so it is never silently ignored.
 
 | Field | Script task | Task with subtasks | Subtask |
 | --- | --- | --- | --- |
-| `name` | required; `<Purpose> - <Frequency>` | required; `<Purpose> - <Frequency>` | default `subtask-N`; unique among siblings |
+| `name` | required; `<Project> <Purpose> - <Frequency>` | required; `<Project> <Purpose> - <Frequency>` | default `subtask-N`; unique among siblings |
 | `namespace` | default `"Default"` (Capital Case) | default `"Default"` (Capital Case) | ✗ |
 | `script` | required | ✗ | required unless `subtasks` |
 | `subtasks` | — (makes it the other kind) | required, ≥ 1 | makes it a group; excludes `script` |

@@ -29,7 +29,7 @@ func TestRenderEcosystemJSEmpty(t *testing.T) {
 
 func TestRenderEcosystemJSSingle(t *testing.T) {
 	app := process.AppConfig{
-		Name:      "Api - Always",
+		Name:      "Pm2 Api - Always",
 		Script:    "./bin/server",
 		Args:      []string{"--port", "8080"},
 		Namespace: "Default",
@@ -44,7 +44,7 @@ func TestRenderEcosystemJSSingle(t *testing.T) {
 	mustContain := []string{
 		"module.exports = {",
 		"apps: [",
-		`name: "Api - Always"`,
+		`name: "Pm2 Api - Always"`,
 		`script: "./bin/server"`,
 		`args: ["--port", "8080"]`,
 		`namespace: "Default"`,
@@ -62,7 +62,7 @@ func TestRenderEcosystemJSSingle(t *testing.T) {
 
 func TestRenderEcosystemJSAllUserFacingOptions(t *testing.T) {
 	app := process.AppConfig{
-		Name:        "Worker - Always",
+		Name:        "Local Worker - Always",
 		Namespace:   "Service",
 		Script:      "./worker.js",
 		Args:        []string{"--queue", "high"},
@@ -79,7 +79,7 @@ func TestRenderEcosystemJSAllUserFacingOptions(t *testing.T) {
 	got := renderEcosystemJS(Ecosystem{Apps: []process.AppConfig{app}})
 
 	for _, want := range []string{
-		`name: "Worker - Always"`,
+		`name: "Local Worker - Always"`,
 		`namespace: "Service"`,
 		`script: "./worker.js"`,
 		`args: ["--queue", "high"]`,
@@ -100,7 +100,7 @@ func TestRenderEcosystemJSAllUserFacingOptions(t *testing.T) {
 
 func TestRenderEcosystemJSSkipsEmpty(t *testing.T) {
 	app := process.AppConfig{
-		Name:   "Minimal - Always",
+		Name:   "Pm2 Minimal - Always",
 		Script: "app.js",
 	}
 	app.Normalize("")
@@ -125,7 +125,7 @@ func TestRenderEcosystemJSSkipsEmpty(t *testing.T) {
 
 func TestRenderEcosystemJSON(t *testing.T) {
 	app := process.AppConfig{
-		Name:      "Worker - Always",
+		Name:      "Local Worker - Always",
 		Script:    "worker.js",
 		Args:      []string{"--q"},
 		Namespace: "Test_Jobs",
@@ -147,7 +147,7 @@ func TestRenderEcosystemJSON(t *testing.T) {
 		t.Fatalf("Expected 1 app, got %d", len(cfg.Apps))
 	}
 	got := cfg.Apps[0]
-	if got.Name != "Worker - Always" || got.Script != "worker.js" || got.Instances != 3 ||
+	if got.Name != "Local Worker - Always" || got.Script != "worker.js" || got.Instances != 3 ||
 		!got.Watch || got.Env["FOO"] != "bar" || got.Namespace != "Test_Jobs" {
 		t.Errorf("Round-trip mismatch: got %+v", got)
 	}
@@ -155,7 +155,7 @@ func TestRenderEcosystemJSON(t *testing.T) {
 
 func TestRenderEcosystemJSONOmitsRuntimeManagedFields(t *testing.T) {
 	app := process.AppConfig{
-		Name:       "Worker - Always",
+		Name:       "Local Worker - Always",
 		Script:     "worker.js",
 		Version:    "1.2.3",
 		ConfigFile: "/tmp/ecosystem.config.js",
@@ -190,28 +190,28 @@ func TestRenderRoundTrip(t *testing.T) {
 		{
 			name: "single",
 			apps: []process.AppConfig{
-				{Name: "Api - Always", Script: "./server.js", Instances: 1, Namespace: "Default"},
+				{Name: "Pm2 Api - Always", Script: "./server.js", Instances: 1, Namespace: "Default"},
 			},
 		},
 		{
 			name: "multi",
 			apps: []process.AppConfig{
-				{Name: "Api - Always", Script: "./a.js", Instances: 2, Namespace: "Default", Watch: true},
-				{Name: "Worker - Always", Script: "./b.js", Instances: 1, Namespace: "Test_Jobs",
+				{Name: "Pm2 Api - Always", Script: "./a.js", Instances: 2, Namespace: "Default", Watch: true},
+				{Name: "Local Worker - Always", Script: "./b.js", Instances: 1, Namespace: "Test_Jobs",
 					Env: map[string]string{"K": "V"}},
 			},
 		},
 		{
 			name: "cron",
 			apps: []process.AppConfig{
-				{Name: "Sched - Hourly", Script: "./c.js", Cron: "0 * * * *", CronRestart: "0 3 * * *"},
+				{Name: "Pm2 Sched - Hourly", Script: "./c.js", Cron: "0 * * * *", CronRestart: "0 3 * * *"},
 			},
 		},
 		{
 			name: "all-options",
 			apps: []process.AppConfig{
 				{
-					Name:        "Worker - Always",
+					Name:        "Local Worker - Always",
 					Namespace:   "Service",
 					Script:      "./worker.js",
 					Args:        []string{"--queue", "high"},
@@ -325,7 +325,8 @@ func TestCollectAnswersSingle(t *testing.T) {
 	// Total: 13 lines of input.
 	lines := []string{
 		"",              // namespace → Agent
-		"",              // name → app
+		"",              // project → App
+		"",              // purpose → task
 		"name-only-one", // script
 		"",              // args
 		"",              // instances
@@ -353,8 +354,8 @@ func TestCollectAnswersSingle(t *testing.T) {
 	if got.Script != "name-only-one" {
 		t.Errorf("Expected script 'name-only-one', got %q", got.Script)
 	}
-	if got.Name != "App - On Demand" {
-		t.Errorf("Name = %q, want %q", got.Name, "App - On Demand")
+	if got.Name != "App Task - On Demand" {
+		t.Errorf("Name = %q, want %q", got.Name, "App Task - On Demand")
 	}
 	if got.Namespace != "Agent" {
 		t.Errorf("Expected namespace 'Agent', got %q", got.Namespace)
@@ -383,7 +384,8 @@ func TestCollectAnswersSingle(t *testing.T) {
 func TestCollectAnswersUsesRequestedPromptFlow(t *testing.T) {
 	input := strings.Join([]string{
 		"5",            // namespace → AutoP
-		"daily sync",   // name
+		"pm2",          // project
+		"daily sync",   // purpose
 		"./worker.js",  // script
 		"--queue high", // args
 		"2",            // instances
@@ -411,8 +413,8 @@ func TestCollectAnswersUsesRequestedPromptFlow(t *testing.T) {
 	if got.Namespace != "AutoP" {
 		t.Errorf("Namespace = %q, want AutoP", got.Namespace)
 	}
-	if got.Name != "Daily Sync - Daily" {
-		t.Errorf("Name = %q, want %q", got.Name, "Daily Sync - Daily")
+	if got.Name != "Pm2 Daily Sync - Daily" {
+		t.Errorf("Name = %q, want %q", got.Name, "Pm2 Daily Sync - Daily")
 	}
 	if got.Script != "./worker.js" {
 		t.Errorf("Script = %q, want ./worker.js", got.Script)
@@ -447,7 +449,8 @@ func TestCollectAnswersUsesRequestedPromptFlow(t *testing.T) {
 
 	promptOrder := []string{
 		"Namespace:",
-		"Purpose [app]:",
+		"Project [App]:",
+		"Purpose [task]:",
 		"Script [app.js]:",
 		"Args (space-separated):",
 		"Instances [1]:",
@@ -482,7 +485,7 @@ func TestCollectAnswersUsesRequestedPromptFlow(t *testing.T) {
 }
 
 func TestWizardChoiceMenus(t *testing.T) {
-	input := strings.Repeat("\n", 12) + "n\n"
+	input := strings.Repeat("\n", 13) + "n\n"
 	var out bytes.Buffer
 
 	doc, err := collectAnswers(strings.NewReader(input), &out)
@@ -554,8 +557,9 @@ func TestCollectAnswersMulti(t *testing.T) {
 	// Each app: 12 lines (the original eight fields, cron restart,
 	// max restarts, cwd, then optional). Between apps: 1 line "y" / "n".
 	input := strings.Join([]string{
-		"1",         // 1: namespace → Agent
-		"",          // 2: name → app
+		"1",         // namespace → Agent
+		"",          // project → App
+		"",          // purpose → task
 		"first.js",  // 3: script
 		"",          // 4: args
 		"",          // 5: instances
@@ -567,8 +571,9 @@ func TestCollectAnswersMulti(t *testing.T) {
 		"",          // 11: cwd
 		"",          // 12: optional (blank → default yes)
 		"y",         // add another? → yes
-		"5",         // 1: namespace → AutoP
-		"second",    // 2: name
+		"5",         // namespace → AutoP
+		"shop",      // project
+		"second",    // purpose
 		"second.js", // 3: script
 		"",          // 4: args
 		"",          // 5: instances
@@ -598,11 +603,11 @@ func TestCollectAnswersMulti(t *testing.T) {
 	if apps[1].Script != "second.js" {
 		t.Errorf("apps[1].Script = %q, want %q", apps[1].Script, "second.js")
 	}
-	if apps[0].Name != "App - On Demand" {
-		t.Errorf("apps[0].Name = %q, want %q", apps[0].Name, "App - On Demand")
+	if apps[0].Name != "App Task - On Demand" {
+		t.Errorf("apps[0].Name = %q, want %q", apps[0].Name, "App Task - On Demand")
 	}
-	if apps[1].Name != "Second - Always" {
-		t.Errorf("apps[1].Name = %q, want %q", apps[1].Name, "Second - Always")
+	if apps[1].Name != "Shop Second - Always" {
+		t.Errorf("apps[1].Name = %q, want %q", apps[1].Name, "Shop Second - Always")
 	}
 	if apps[0].Namespace != "Agent" || apps[1].Namespace != "AutoP" {
 		t.Errorf("namespaces = [%q %q], want [Agent AutoP]", apps[0].Namespace, apps[1].Namespace)
@@ -696,7 +701,7 @@ func TestLoadExistingNotFound(t *testing.T) {
 func TestLoadExistingJS(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "eco.js")
-	src := `module.exports = { apps: [ { name: "Api - Always", script: "./a.js" } ] };`
+	src := `module.exports = { apps: [ { name: "Pm2 Api - Always", script: "./a.js" } ] };`
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -708,7 +713,7 @@ func TestLoadExistingJS(t *testing.T) {
 	if len(apps) != 1 {
 		t.Fatalf("expected 1 app, got %d", len(apps))
 	}
-	if apps[0].Name != "Api - Always" {
+	if apps[0].Name != "Pm2 Api - Always" {
 		t.Errorf("expected name=api, got %q", apps[0].Name)
 	}
 }
@@ -716,7 +721,7 @@ func TestLoadExistingJS(t *testing.T) {
 func TestLoadExistingJSON(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "eco.json")
-	src := `{ "apps": [ { "name": "Worker - Always", "script": "./w.js" } ] }`
+	src := `{ "apps": [ { "name": "Local Worker - Always", "script": "./w.js" } ] }`
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -725,7 +730,7 @@ func TestLoadExistingJSON(t *testing.T) {
 		t.Fatalf("loadExisting: %v", err)
 	}
 	apps := existing.Apps
-	if len(apps) != 1 || apps[0].Name != "Worker - Always" {
+	if len(apps) != 1 || apps[0].Name != "Local Worker - Always" {
 		t.Errorf("unexpected apps: %+v", apps)
 	}
 }
@@ -880,7 +885,7 @@ func TestRunInteractiveYesAllSynthesizesDefaultApp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read output: %v", err)
 	}
-	if !strings.Contains(string(data), `name: "App - On Demand"`) {
+	if !strings.Contains(string(data), `name: "App Task - On Demand"`) {
 		t.Errorf("expected default app in output, got:\n%s", data)
 	}
 	if !strings.Contains(string(data), `namespace: "Agent"`) {
@@ -915,7 +920,7 @@ func TestRunInteractiveRejectsBadFormat(t *testing.T) {
 func TestRunInteractiveHonorsFinalWriteAnswer(t *testing.T) {
 	dir := t.TempDir()
 	output := filepath.Join(dir, "ecosystem.config.js")
-	input := strings.Repeat("\n", 12) +
+	input := strings.Repeat("\n", 13) +
 		"n\n" + // add another app
 		"n\n" + // add a workflow
 		"n\n" // write to file
@@ -961,7 +966,7 @@ func TestRunInstallForcesNonInteractive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read output: %v", err)
 	}
-	if !strings.Contains(string(data), `name: "App - On Demand"`) {
+	if !strings.Contains(string(data), `name: "App Task - On Demand"`) {
 		t.Errorf("expected default app in output, got:\n%s", data)
 	}
 }
@@ -1023,7 +1028,7 @@ func TestWriteEcosystemFilePreviewGoesToErrOut(t *testing.T) {
 func TestWriteEcosystemFileNoMergeAborts(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "ecosystem.config.js")
-	seed := `module.exports = { apps: [ { name: "Api - Always", script: "./a.js" } ] };`
+	seed := `module.exports = { apps: [ { name: "Pm2 Api - Always", script: "./a.js" } ] };`
 	if err := os.WriteFile(out, []byte(seed), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

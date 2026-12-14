@@ -23,9 +23,19 @@ func askOneWorkflow(reader *bufio.Reader, output io.Writer) (workflow.Config, er
 	}
 	wf.Namespace = strings.TrimSpace(namespace)
 
+	project, err := promptLine(reader, output, "Project", defaultProject)
+	if err != nil {
+		return wf, err
+	}
+	if strings.TrimSpace(project) == "" {
+		project = defaultProject
+	}
 	purpose, err := promptLine(reader, output, "Purpose", defaultWorkflowName)
 	if err != nil {
 		return wf, err
+	}
+	if strings.TrimSpace(purpose) == "" {
+		purpose = defaultWorkflowName
 	}
 
 	cron, err := promptLine(reader, output, "Cron schedule ("+cronOptionPrompt+")", "")
@@ -63,7 +73,7 @@ func askOneWorkflow(reader *bufio.Reader, output io.Writer) (workflow.Config, er
 
 	// The name follows the task naming rule, its frequency read from the
 	// schedule exactly as a script task's is.
-	wf.Name = formatWizardName(strings.TrimSpace(purpose), process.AppConfig{Cron: wf.Cron, Optional: wf.Optional})
+	wf.Name = formatWizardName(strings.TrimSpace(project), strings.TrimSpace(purpose), process.AppConfig{Cron: wf.Cron, Optional: wf.Optional})
 
 	wf.Stages, err = collectStages(reader, output)
 	if err != nil {

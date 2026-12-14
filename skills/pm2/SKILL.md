@@ -100,21 +100,22 @@ unique across both kinds of task; a bare name both kinds answer to is refused.
 The interactive wizard asks for each app in this order:
 
 1. Namespace — choose `Agent`, `Backup`, `Cloud`, `Local`, `Service`, or `AutoP`
-2. Purpose — Capital Case words become the task name's Purpose
-3. Script
-4. Args
-5. Instances
-6. Watch mode
-7. Environment variables
-8. Cron schedule — blank skips; `r` chooses one daily time from 02:00 through
+2. Project — one Capital Case word, the task name's Project
+3. Purpose — Capital Case words become the task name's Purpose
+4. Script
+5. Args
+6. Instances
+7. Watch mode
+8. Environment variables
+9. Cron schedule — blank skips; `r` chooses one daily time from 02:00 through
    08:00; any other value is kept as the custom cron expression
-9. Cron restart — blank skips; `r` and custom cron expressions follow the same
+10. Cron restart — blank skips; `r` and custom cron expressions follow the same
    rules as the cron schedule
-10. Max restarts — defaults to `15`
-11. CWD — blank uses the ecosystem file directory
-12. Optional — option 1 registers the app paused; option 2 makes it required
-13. Add another app
-14. Write to file
+11. Max restarts — defaults to `15`
+12. CWD — blank uses the ecosystem file directory
+13. Optional — option 1 registers the app paused; option 2 makes it required
+14. Add another app
+15. Write to file
 
 Blank namespace input selects `Agent`. Blank optional input selects option 1,
 so the generated app has `optional: true` and is registered paused by
@@ -125,24 +126,25 @@ task writes to `~/.config/pm2/tasks/logs/<task-name>.log` and `<task-name>.err`,
 derived from the task name. `config_dir`, `log_file`, `out_file`, and
 `error_file` no longer exist as ecosystem fields and are ignored if present.
 
-The wizard asks for a `Purpose` instead of a name and generates the `name`
-field as `<Purpose> - <Frequency>` (see below), with `Frequency` derived from
-the cron schedule. For example, purpose `daily sync` and cron `0 6 * * *`
-produce `Daily Sync - Daily`.
+The wizard asks for a `Project` and a `Purpose` instead of a name and
+generates the `name` field as `<Project> <Purpose> - <Frequency>` (see
+below), with `Frequency` derived from the cron schedule. For example,
+project `pm2`, purpose `daily sync`, and cron `0 6 * * *` produce
+`Pm2 Daily Sync - Daily`.
 
 ### Task naming convention
 
-Task `name` values follow `<Purpose> - <Frequency>`, every term Capital Case.
-Purpose says what the task does (name the tool in it when it helps, e.g.
-`Vidnote Fetch`); Frequency is derived from the schedule — `Hourly`, `Daily`,
-`Weekly`, `Monthly`, `Always` for long-running services, `On Demand` for
-optional or manually triggered tasks.
+Task `name` values follow `<Project> <Purpose> - <Frequency>`. Project is
+the first Capital Case word. Purpose is the remaining Capital Case words.
+Frequency is derived from the schedule — `Hourly`, `Daily`, `Weekly`,
+`Monthly`, `Always` for long-running services, `On Demand` for optional
+or manually triggered tasks, or a period such as `5h` or `10m`.
 
-| Example                  | Purpose        | Frequency |
-| ------------------------ | -------------- | --------- |
-| `Classify Photo - Daily` | Classify Photo | Daily     |
-| `Clean Cache - Weekly`   | Clean Cache    | Weekly    |
-| `LLM Proxy - Always`     | LLM Proxy      | Always    |
+| Example                      | Project | Purpose      | Frequency |
+| ---------------------------- | ------- | ------------ | --------- |
+| `Pm2 Classify Photo - Daily` | Pm2     | Classify Photo | Daily   |
+| `Local Clean Cache - Weekly` | Local   | Clean Cache  | Weekly    |
+| `Service LLM Proxy - Always` | Service | LLM Proxy    | Always    |
 
 The format is enforced: `pm2 apply` / `pm2 task start` reject an ecosystem
 file with any app name outside it, and `pm2 wizard` / `pm2 wizard install`
@@ -475,12 +477,12 @@ module.exports = {
         // Daily report generator running at 09:00.
         { name: "Daily Report - Daily", script: "./report.sh", cron: "0 9 * * *" },
         // Optional AI planner agent registered paused by default.
-        { name: "Planner - On Demand", script: "./planner.sh", optional: true }
+        { name: "Agent Planner - On Demand", script: "./planner.sh", optional: true }
     ]
 };
 ```
 
-- `pm2 task start ./ecosystem.config.js` — starts `Daily Report - Daily` and registers `Planner - On Demand` paused
+- `pm2 task start ./ecosystem.config.js` — starts `Daily Report - Daily` and registers `Agent Planner - On Demand` paused
 - `pm2 task start ./ecosystem.config.js --with planner` — also starts `planner`
 - `pm2 task start ./ecosystem.config.js --all` — starts every app
 - `pm2 apply --single` — choose one app from `./ecosystem.config.js`; leave every other app untouched

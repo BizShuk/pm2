@@ -1,11 +1,13 @@
 package wizard
 
 const (
-	defaultOutput = "ecosystem.config.js"
-	defaultFormat = FormatJS
-	defaultScript = "app.js"
-	defaultName   = "app"
-	maxApps       = 64
+	defaultOutput  = "ecosystem.config.js"
+	defaultFormat  = FormatJS
+	defaultScript  = "app.js"
+	defaultName    = "app"
+	defaultProject = "App"
+	defaultPurpose = "task"
+	maxApps        = 64
 
 	defaultWorkflowName = "pipeline"
 	maxWorkflows        = 64

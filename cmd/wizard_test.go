@@ -119,7 +119,7 @@ func TestWizardFinalWritePrompt(t *testing.T) {
 	root := newRootForTest(t)
 	root.SetArgs([]string{"wizard", "--output", output})
 	root.SetIn(strings.NewReader(
-		strings.Repeat("\n", 12) +
+		strings.Repeat("\n", 13) +
 			"n\n" + // add another app
 			"n\n" + // add a workflow
 			"n\n", // write to file
@@ -145,7 +145,7 @@ func TestWizardFinalWritePrompt(t *testing.T) {
 func TestWizardEndToEndMerge(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ecosystem.config.js")
-	seed := `module.exports = { apps: [ { name: "Api - Always", script: "./a.js" } ] };`
+	seed := `module.exports = { apps: [ { name: "Pm2 Api - Always", script: "./a.js" } ] };`
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -154,7 +154,8 @@ func TestWizardEndToEndMerge(t *testing.T) {
 	//   cron-blank, cron restart, max restarts, cwd, optional → "n" → "y"
 	stdin := strings.Join([]string{
 		"3",         // namespace → Local
-		"worker",    // name
+		"local",     // project
+		"worker",    // purpose
 		"worker.js", // script
 		"",          // args
 		"",          // instances
@@ -175,10 +176,10 @@ func TestWizardEndToEndMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("wizard: %v", err)
 	}
-	if !strings.Contains(got, `name: "Api - Always"`) {
+	if !strings.Contains(got, `name: "Pm2 Api - Always"`) {
 		t.Errorf("merged output missing 'api':\n%s", got)
 	}
-	if !strings.Contains(got, `name: "Worker - Always"`) {
+	if !strings.Contains(got, `name: "Local Worker - Always"`) {
 		t.Errorf("merged output missing composed worker name:\n%s", got)
 	}
 	if !strings.Contains(got, `namespace: "Local"`) {
@@ -204,7 +205,7 @@ func TestWizardEndToEndForce(t *testing.T) {
 	if strings.Contains(got, "old-a") || strings.Contains(got, "old-b") {
 		t.Errorf("--force did not replace existing apps:\n%s", got)
 	}
-	if !strings.Contains(got, `name: "App - On Demand"`) {
+	if !strings.Contains(got, `name: "App Task - On Demand"`) {
 		t.Errorf("expected default app name, got:\n%s", got)
 	}
 }
@@ -227,7 +228,7 @@ func TestWizardEndToEndMalformedAbort(t *testing.T) {
 func TestWizardEndToEndNoMerge(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ecosystem.config.js")
-	seed := `module.exports = { apps: [ { name: "Api - Always", script: "./a.js" } ] };`
+	seed := `module.exports = { apps: [ { name: "Pm2 Api - Always", script: "./a.js" } ] };`
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -243,7 +244,7 @@ func TestWizardEndToEndNoMerge(t *testing.T) {
 func TestWizardEndToEndNoMergeWithForce(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ecosystem.config.js")
-	seed := `module.exports = { apps: [ { name: "Old - Always", script: "./o.js" } ] };`
+	seed := `module.exports = { apps: [ { name: "Pm2 Old - Always", script: "./o.js" } ] };`
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -254,7 +255,7 @@ func TestWizardEndToEndNoMergeWithForce(t *testing.T) {
 	if strings.Contains(got, "old") {
 		t.Errorf("--no-merge --force did not overwrite:\n%s", got)
 	}
-	if !strings.Contains(got, `name: "App - On Demand"`) {
+	if !strings.Contains(got, `name: "App Task - On Demand"`) {
 		t.Errorf("expected default app, got:\n%s", got)
 	}
 }
@@ -458,7 +459,7 @@ func TestInstallNoUserPrompt(t *testing.T) {
 func TestInstallMergesIntoExisting(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ecosystem.config.js")
-	seed := `module.exports = { apps: [ { name: "Api - Always", script: "./a.js" } ] };`
+	seed := `module.exports = { apps: [ { name: "Pm2 Api - Always", script: "./a.js" } ] };`
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -486,7 +487,8 @@ func TestWizardEndToEndWorkflow(t *testing.T) {
 	dir := t.TempDir()
 	stdin := strings.Join([]string{
 		"3",         // namespace → Local
-		"worker",    // name
+		"local",     // project
+		"worker",    // purpose
 		"worker.js", // script
 		"",          // args
 		"",          // instances
@@ -500,6 +502,7 @@ func TestWizardEndToEndWorkflow(t *testing.T) {
 		"n",         // add another app? → no
 		"y",         // add a task with subtasks? → yes
 		"Test_CI",   // namespace
+		"ci",        // project
 		"nightly",   // purpose
 		"0 3 * * *", // cron
 		"",          // timeout
@@ -542,7 +545,7 @@ func TestWizardEndToEndWorkflow(t *testing.T) {
 		t.Fatalf("expected 1 workflow, got %d\n%s", len(cfg.Workflows), got)
 	}
 	wf := cfg.Workflows[0]
-	if wf.Key() != "Test_CI:Nightly - Daily" || wf.Cron != "0 3 * * *" {
+	if wf.Key() != "Test_CI:Ci Nightly - Daily" || wf.Cron != "0 3 * * *" {
 		t.Errorf("task = %q cron %q, want ci:Nightly - Daily at 0 3 * * *", wf.Key(), wf.Cron)
 	}
 	if len(wf.Stages) != 2 || wf.Stages[1].Name != "ship" {

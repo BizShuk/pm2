@@ -117,13 +117,13 @@ func init() {
 // survives as one token: ["-p", "'<prompt>'"]. When the
 // script is a known planner agent (agy/claude), "--add-dir <cwd>" is
 // prepended so the agent has the workspace on its allow-list by default.
-// The process name is `<Script> <Cwd Basename> Planner - On Demand`
-// so multiple installs of the same script in different folders don't
-// collide.
+// The process name is `<Script> <Cwd Basename> Planner - On Demand`:
+// the script is the Project, and the folder plus Planner is the Purpose,
+// so two installs of the same script in different folders don't collide.
 func buildInstallApp(script, renderedPrompt, namespace, cwdBasename, cwd string) process.AppConfig {
-	purpose := corewizard.DeriveName(script) + " Planner"
+	purpose := "Planner"
 	if cwdBasename != "" {
-		purpose = corewizard.DeriveName(script) + " " + cwdBasename + " Planner"
+		purpose = cwdBasename + " Planner"
 	}
 
 	var args []string
@@ -145,7 +145,7 @@ func buildInstallApp(script, renderedPrompt, namespace, cwdBasename, cwd string)
 		// prints the resume command instead.
 		Optional: true,
 	}
-	a.Name = process.FormatTaskName(purpose, a)
+	a.Name = process.FormatTaskName(corewizard.DeriveName(script), purpose, a)
 	a.Normalize("")
 	return a
 }

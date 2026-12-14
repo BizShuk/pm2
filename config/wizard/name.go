@@ -7,10 +7,11 @@ import (
 	"github.com/bizshuk/pm2/process"
 )
 
-// formatWizardName turns the prompted purpose into a valid task name
-// `<Purpose> - <Frequency>`, the frequency read from app's schedule.
-func formatWizardName(purpose string, app process.AppConfig) string {
-	return process.FormatTaskName(purpose, app)
+// formatWizardName turns the prompted project and purpose into a valid
+// task name `<Project> <Purpose> - <Frequency>`, the frequency read from
+// app's schedule.
+func formatWizardName(project, purpose string, app process.AppConfig) string {
+	return process.FormatTaskName(project, purpose, app)
 }
 
 // DeriveName produces a process name from a script path.

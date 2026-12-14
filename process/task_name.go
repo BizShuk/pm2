@@ -7,10 +7,10 @@ import (
 	"unicode"
 )
 
-// Task names follow `<Purpose> - <Frequency>`: every Purpose word starts
-// upper-case (or with a digit), and the Frequency is one of TaskFrequencies
-// or a time period like `5h` or `10m`.
-// Example: `Classify Photo - Daily`.
+// Task names follow `<Project> <Purpose> - <Frequency>`. Project is the
+// first Capital Case word, Purpose is the remaining Capital Case words
+// (at least one), and Frequency is one of TaskFrequencies or a period
+// like `5h` or `10m`. Example: `Pm2 Classify Photo - Daily`.
 
 const (
 	FREQUENCY_HOURLY    = "Hourly"
@@ -28,10 +28,10 @@ var TaskFrequencies = []string{
 }
 
 var taskNamePattern = regexp.MustCompile(
-	`^[A-Z0-9]\S*( [A-Z0-9]\S*)* - (` + strings.Join(TaskFrequencies, "|") + `|[1-9][0-9]*[smhdw])$`,
+	`^[A-Z0-9]\S*( [A-Z0-9]\S*)+ - (` + strings.Join(TaskFrequencies, "|") + `|[1-9][0-9]*[smhdw])$`,
 )
 
-// ValidateTaskName rejects a name outside `<Purpose> - <Frequency>`.
+// ValidateTaskName rejects a name outside `<Project> <Purpose> - <Frequency>`.
 func ValidateTaskName(name string) error {
 	if strings.Contains(name, "/") {
 		return fmt.Errorf("task name %q must not contain %q, which separates a subtask from its task", name, "/")
@@ -40,16 +40,16 @@ func ValidateTaskName(name string) error {
 		return nil
 	}
 	return fmt.Errorf(
-		"task name %q must be `<Purpose> - <Frequency>` "+
-			"(Purpose in Capital Case, Frequency one of %s, or a period like `5h`, `10m`), e.g. `Classify Photo - Daily`",
+		"task name %q must be `<Project> <Purpose> - <Frequency>` "+
+			"(Project and Purpose in Capital Case, at least one word each, Frequency one of %s, or a period like `5h`, `10m`), e.g. `Pm2 Classify Photo - Daily`",
 		name, strings.Join(TaskFrequencies, ", "),
 	)
 }
 
-// FormatTaskName builds a valid name from a free-form purpose and the
+// FormatTaskName builds a valid name from a project, a purpose, and the
 // app's schedule.
-func FormatTaskName(purpose string, app AppConfig) string {
-	return fmt.Sprintf("%s - %s", capitalWords(purpose), TaskFrequency(app))
+func FormatTaskName(project, purpose string, app AppConfig) string {
+	return fmt.Sprintf("%s %s - %s", capitalWords(project), capitalWords(purpose), TaskFrequency(app))
 }
 
 // TaskFrequency derives the Frequency term from the app's schedule:

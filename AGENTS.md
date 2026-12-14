@@ -711,7 +711,7 @@ Seven rules hold the model together:
 - **Full names.** No name contains `/` (`process.ValidateTaskName`,
   `workflow.ValidateName`); a subtask is `namespace:task/sub/sub`
   (`workflow.SplitRef`). Top-level names of both kinds follow
-  `<Purpose> - <Frequency>`.
+  `<Project> <Purpose> - <Frequency>`.
 - **`depends_on` is sibling-only and absent at the top.** Absent means
   "the previous sibling" (`omitzero`, not `omitempty`, so nil and `[]`
   survive the dump round trip — `TestDependsOnRoundTripsNilVersusEmpty`);
@@ -1005,7 +1005,7 @@ Boundaries:
 
 - **Identity is handed, not claimed by convention.** `executor.Start`
   and `wfengine.execStage` append `alert.Environ` — `PM2_TASK`,
-  `PM2_SOCKET`, and for a subtask `PM2_RUN_ID` — *last*, so an identity
+  `PM2_SOCKET`, and for a subtask `PM2_RUN_ID` — _last_, so an identity
   inherited from the daemon (auto-started from inside a task)
   never shadows the real one. A script task's run ID is assigned after
   the spawn, so `RaiseAlert` reads it off the registry entry instead
