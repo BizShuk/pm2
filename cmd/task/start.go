@@ -112,7 +112,7 @@ func RunTasks(cmd *cobra.Command, args []string) error {
 	if err := unknownWith(runWith, appWith, wfWith); err != nil {
 		return err
 	}
-	var selected, paused []process.AppConfig
+	var selected []process.AppConfig
 	if runSingle {
 		app, chooseErr := chooseSingleApp(cfg.Apps, cmd.InOrStdin(), cmd.OutOrStdout())
 		if chooseErr != nil {
@@ -130,11 +130,7 @@ func RunTasks(cmd *cobra.Command, args []string) error {
 				return listErr
 			}
 		}
-		selected, paused = selectApps(cfg.Apps, runAll, appWith, registered)
-	}
-	for _, app := range paused {
-		fmt.Fprintf(os.Stderr, "pm2: %q will be registered paused — resume it with: pm2 task resume %s\n",
-			app.Name, appSelectionKey(app))
+		selected, _ = selectApps(cfg.Apps, runAll, appWith, registered)
 	}
 
 	for _, app := range selected {
@@ -156,19 +152,19 @@ func RunTasks(cmd *cobra.Command, args []string) error {
 		var infos []process.ProcessInfo
 		if err := json.Unmarshal(resp.Payload, &infos); err == nil {
 			for _, info := range infos {
+				line := fmt.Sprintf("[%d] %s started (pid=%d)", info.ID, info.Name, info.PID)
 				if info.Status == process.StatusPaused {
-					fmt.Printf("[%d] %s registered (paused)\n", info.ID, info.Name)
+					line = fmt.Sprintf("[%d] %s registered (paused)", info.ID, info.Name)
 				} else if info.PID <= 0 {
-					fmt.Printf("[%d] %s scheduled\n", info.ID, info.Name)
-				} else {
-					fmt.Printf("[%d] %s started (pid=%d)\n", info.ID, info.Name, info.PID)
+					line = fmt.Sprintf("[%d] %s scheduled", info.ID, info.Name)
 				}
 				if info.Cron != "" {
-					fmt.Printf("     cron:         %s\n", info.Cron)
+					line += "  cron: " + info.Cron
 				}
 				if info.CronRestart != "" {
-					fmt.Printf("     cron_restart: %s\n", info.CronRestart)
+					line += "  cron_restart: " + info.CronRestart
 				}
+				fmt.Println(line)
 			}
 		}
 	}
@@ -238,7 +234,7 @@ func registerWorkflows(workflows []workflow.Config, applyPaused bool, out io.Wri
 	}
 	for _, key := range result.Registered {
 		if paused[key] {
-			fmt.Fprintf(out, "task %s registered with subtasks (paused) — resume it with: pm2 task resume %s\n", key, key)
+			fmt.Fprintf(out, "task %s registered with subtasks (paused)\n", key)
 			continue
 		}
 		fmt.Fprintf(out, "task %s registered with subtasks\n", key)
