@@ -147,10 +147,10 @@ func (pm *ProcessManager) emitOperator(phase hook.Phase, target string) {
 func (pm *ProcessManager) scriptLogTail(info process.ProcessInfo) []string {
 	logFile, errFile := info.LogFile, info.ErrorFile
 	if logFile == "" && pm.homeDir != "" {
-		logFile = process.TaskLogPath(pm.homeDir, info.CWD, info.Name)
+		logFile = process.TaskLogPath(pm.homeDir, info.CWD, info.ConfigFolder, info.Name)
 	}
 	if errFile == "" && pm.homeDir != "" {
-		errFile = process.TaskErrPath(pm.homeDir, info.CWD, info.Name)
+		errFile = process.TaskErrPath(pm.homeDir, info.CWD, info.ConfigFolder, info.Name)
 	}
 	lines := logfile.TailLines(logFile, failureLogTailLines)
 	for _, l := range logfile.TailLines(errFile, failureLogTailLines) {

@@ -28,7 +28,11 @@ type AppConfig struct {
 	MaxRestarts int               `json:"max_restarts"` // Default: 15
 	Version     string            `json:"version"`      // Default: "-"
 	ConfigFile  string            `json:"config_file"`  // Default: "<cwd>/ecosystem.config.js"
-	CWD         string            `json:"cwd"`          // Working directory when the process is spawned
+	CWD          string            `json:"cwd"`          // Working directory when the process is spawned
+	// ConfigFolder overrides the directory used for task logs: an absolute
+	// path writes to <config_folder>/logs, and a relative name writes to
+	// ~/.config/<config_folder>/logs (as a sibling of the pm2 state root).
+	ConfigFolder string `json:"config_folder,omitempty"`
 	// Paused indicates the process (typically a cron task) was deliberately
 	// suspended via `pm2 task pause`. Persisted across save/resurrect so a daemon
 	// restart does not silently re-enable a cron schedule the user paused.

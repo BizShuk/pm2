@@ -117,10 +117,10 @@ type StartResult struct {
 // Start does NOT spawn the Watch goroutine — the caller does that.
 func (e *Executor) Start(req *model.AppStartReq, name string, onFileChanged func()) (*StartResult, error) {
 	workDir := resolveWorkDir(req)
-	logFile := process.TaskLogPath(e.homeDir, workDir, name)
-	errFile := process.TaskErrPath(e.homeDir, workDir, name)
+	logFile := process.TaskLogPath(e.homeDir, workDir, req.ConfigFolder, name)
+	errFile := process.TaskErrPath(e.homeDir, workDir, req.ConfigFolder, name)
 
-	if err := os.MkdirAll(process.TaskLogsDir(e.homeDir, workDir), 0o755); err != nil {
+	if err := os.MkdirAll(process.TaskLogsDir(e.homeDir, workDir, req.ConfigFolder), 0o755); err != nil {
 		return nil, fmt.Errorf("create task log directory: %w", err)
 	}
 

@@ -66,7 +66,7 @@ func ConfigDir() string {
 // ~/.config/pm2/tasks/logs. It is not created here — the log browser reads
 // it, and a reader must not invent the directory it is reporting on.
 func TaskLogsDir() string {
-	return process.TaskLogsDir(pm2Home(), "")
+	return process.TaskLogsDir(pm2Home(), "", "")
 }
 
 // DaemonLogsDir returns ~/.config/pm2/logs, where the daemon's own rotating

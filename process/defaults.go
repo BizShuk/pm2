@@ -11,11 +11,22 @@ const (
 	DefaultMaxRestarts = 15
 )
 
-// TaskLogsDir returns the directory a managed task logs into:
-// ~/.config/<cwd last folder>/logs when cwd has a folder name (derived as a
-// sibling of root, which is ~/.config/pm2). When cwd is empty or root ("/"),
-// it falls back to <root>/tasks/logs.
-func TaskLogsDir(root, cwd string) string {
+// TaskLogsDir returns the directory a managed task logs into. When
+// configFolder is set, an absolute path writes to <configFolder>/logs and a
+// relative name writes to ~/.config/<configFolder>/logs (derived as a sibling
+// of root, which is ~/.config/pm2). Otherwise it uses
+// ~/.config/<cwd last folder>/logs when cwd has a folder name, falling back to
+// <root>/tasks/logs when cwd is empty or root ("/").
+func TaskLogsDir(root, cwd, configFolder string) string {
+	if configFolder != "" {
+		cleaned := filepath.Clean(configFolder)
+		if filepath.IsAbs(cleaned) {
+			return filepath.Join(cleaned, "logs")
+		}
+		if cleaned != "." && cleaned != string(filepath.Separator) {
+			return filepath.Join(filepath.Dir(root), cleaned, "logs")
+		}
+	}
 	if cwd != "" {
 		if appDir := filepath.Base(filepath.Clean(cwd)); appDir != "" && appDir != "." && appDir != string(filepath.Separator) {
 			return filepath.Join(filepath.Dir(root), appDir, "logs")
@@ -33,11 +44,11 @@ func SocketPath(root string) string {
 }
 
 // TaskLogPath returns the stdout log path for a task.
-func TaskLogPath(root, cwd, name string) string {
-	return filepath.Join(TaskLogsDir(root, cwd), NormalizeName(name)+".log")
+func TaskLogPath(root, cwd, configFolder, name string) string {
+	return filepath.Join(TaskLogsDir(root, cwd, configFolder), NormalizeName(name)+".log")
 }
 
 // TaskErrPath returns the stderr log path for a task.
-func TaskErrPath(root, cwd, name string) string {
-	return filepath.Join(TaskLogsDir(root, cwd), NormalizeName(name)+".err")
+func TaskErrPath(root, cwd, configFolder, name string) string {
+	return filepath.Join(TaskLogsDir(root, cwd, configFolder), NormalizeName(name)+".err")
 }
