@@ -20,6 +20,13 @@ func loadTasks(root string) tea.Cmd {
 	}
 }
 
+func loadConfigTasks(configRoot string) tea.Cmd {
+	return func() tea.Msg {
+		tasks, err := logfile.ListConfigTasks(configRoot)
+		return tasksMsg{tasks: tasks, err: err}
+	}
+}
+
 func loadFile(path string) tea.Cmd {
 	return func() tea.Msg {
 		lines, err := readFileLines(path)

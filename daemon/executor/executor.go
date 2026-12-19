@@ -116,10 +116,11 @@ type StartResult struct {
 // responsible for building its ManagedProcess and registering it.
 // Start does NOT spawn the Watch goroutine — the caller does that.
 func (e *Executor) Start(req *model.AppStartReq, name string, onFileChanged func()) (*StartResult, error) {
-	logFile := process.TaskLogPath(e.homeDir, name)
-	errFile := process.TaskErrPath(e.homeDir, name)
+	workDir := resolveWorkDir(req)
+	logFile := process.TaskLogPath(e.homeDir, workDir, name)
+	errFile := process.TaskErrPath(e.homeDir, workDir, name)
 
-	if err := os.MkdirAll(process.TaskLogsDir(e.homeDir), 0o755); err != nil {
+	if err := os.MkdirAll(process.TaskLogsDir(e.homeDir, workDir), 0o755); err != nil {
 		return nil, fmt.Errorf("create task log directory: %w", err)
 	}
 
@@ -132,8 +133,6 @@ func (e *Executor) Start(req *model.AppStartReq, name string, onFileChanged func
 		_ = outF.Close()
 		return nil, fmt.Errorf("open stderr log: %w", err)
 	}
-
-	workDir := resolveWorkDir(req)
 
 	isCronTask := req.Cron != "" && !req.CronTriggered
 	isPaused := req.Paused

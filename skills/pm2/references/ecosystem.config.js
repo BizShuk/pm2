@@ -31,10 +31,10 @@
 // Node.js PM2 `autorestart` field.
 //
 // Log paths are NOT configurable. Every task writes to
-// ~/.config/pm2/tasks/logs/<normalised-name>.log and .err, derived from
-// the task name so no user-supplied string can steer a log file out of
-// the directory pm2 owns. The former config_dir / log_file / out_file /
-// error_file fields were removed.
+// ~/.config/<cwd-last-folder>/logs/<normalised-name>.log and .err
+// (falling back to ~/.config/pm2/tasks/logs/ when cwd is empty or "/"),
+// derived from the task's cwd and normalised name. The former
+// config_dir / log_file / out_file / error_file fields were removed.
 //
 // ─── Task with subtasks: an apps entry with `subtasks` ──────────────
 //

@@ -11,15 +11,16 @@ const (
 	DefaultMaxRestarts = 15
 )
 
-// TaskLogsDir returns the single directory every managed task logs into,
-// relative to the pm2 state root (~/.config/pm2).
-//
-// One flat directory, not one per application: a task's log location is a
-// property of pm2, not of the application it supervises. Scattering them
-// under each application's own config directory made them impossible to
-// list, size, or clean without walking the whole config root, and left a
-// deleted task's logs stranded beside files pm2 never owned.
-func TaskLogsDir(root string) string {
+// TaskLogsDir returns the directory a managed task logs into:
+// ~/.config/<cwd last folder>/logs when cwd has a folder name (derived as a
+// sibling of root, which is ~/.config/pm2). When cwd is empty or root ("/"),
+// it falls back to <root>/tasks/logs.
+func TaskLogsDir(root, cwd string) string {
+	if cwd != "" {
+		if appDir := filepath.Base(filepath.Clean(cwd)); appDir != "" && appDir != "." && appDir != string(filepath.Separator) {
+			return filepath.Join(filepath.Dir(root), appDir, "logs")
+		}
+	}
 	return filepath.Join(root, "tasks", "logs")
 }
 
@@ -31,12 +32,12 @@ func SocketPath(root string) string {
 	return filepath.Join(root, "run", "pm2.sock")
 }
 
-// TaskLogPath returns the stdout log path for a task name.
-func TaskLogPath(root, name string) string {
-	return filepath.Join(TaskLogsDir(root), NormalizeName(name)+".log")
+// TaskLogPath returns the stdout log path for a task.
+func TaskLogPath(root, cwd, name string) string {
+	return filepath.Join(TaskLogsDir(root, cwd), NormalizeName(name)+".log")
 }
 
-// TaskErrPath returns the stderr log path for a task name.
-func TaskErrPath(root, name string) string {
-	return filepath.Join(TaskLogsDir(root), NormalizeName(name)+".err")
+// TaskErrPath returns the stderr log path for a task.
+func TaskErrPath(root, cwd, name string) string {
+	return filepath.Join(TaskLogsDir(root, cwd), NormalizeName(name)+".err")
 }

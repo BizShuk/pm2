@@ -14,8 +14,8 @@ import (
 var MonitorCmd = &cobra.Command{
 	Use:     "monitor [task]",
 	Aliases: []string{"m"},
-	Short:   "Browse every task's logs under ~/.config/pm2/tasks/logs",
-	Long: "Browse and delete log files under ~/.config/pm2/tasks/logs.\n\n" +
+	Short:   "Browse every task's logs under ~/.config/*/logs",
+	Long: "Browse and delete log files under ~/.config/*/logs.\n\n" +
 		"The listing is taken from the filesystem, not from the daemon's " +
 		"process list, so logs belonging to stopped, deleted, or never " +
 		"registered tasks are all included.\n\n" +
@@ -27,7 +27,7 @@ var MonitorCmd = &cobra.Command{
 			target = args[0]
 		}
 		program := tea.NewProgram(
-			logbrowser.New(cliruntime.TaskLogsDir(), target),
+			logbrowser.NewConfig(cliruntime.ConfigDir(), target),
 			tea.WithAltScreen(),
 		)
 		_, err := program.Run()

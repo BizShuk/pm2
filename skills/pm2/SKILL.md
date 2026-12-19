@@ -122,9 +122,11 @@ so the generated app has `optional: true` and is registered paused by
 `pm2 task start`.
 
 The wizard does not prompt for log paths, because there are none to set: every
-task writes to `~/.config/pm2/tasks/logs/<task-name>.log` and `<task-name>.err`,
-derived from the task name. `config_dir`, `log_file`, `out_file`, and
-`error_file` no longer exist as ecosystem fields and are ignored if present.
+task writes to `~/.config/<cwd-last-folder>/logs/<task-name>.log` and
+`<task-name>.err` (falling back to `~/.config/pm2/tasks/logs/` when `cwd` is
+empty or `/`), derived from the task's `cwd` and normalized name. `config_dir`,
+`log_file`, `out_file`, and `error_file` no longer exist as ecosystem fields
+and are ignored if present.
 
 The wizard asks for a `Project` and a `Purpose` instead of a name and
 generates the `name` field as `<Project> <Purpose> - <Frequency>` (see

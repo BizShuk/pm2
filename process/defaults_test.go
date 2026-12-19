@@ -18,17 +18,25 @@ func TestAppConfigDefaults(t *testing.T) {
 }
 
 func TestTaskLogPaths(t *testing.T) {
-	root := "/state"
-	if want := filepath.Join(root, "tasks", "logs"); TaskLogsDir(root) != want {
-		t.Fatalf("TaskLogsDir() = %q, want %q", TaskLogsDir(root), want)
+	root := filepath.Join("/home", "user", ".config", "pm2")
+	cwd := filepath.Join("/home", "user", "projects", "voice")
+	if want := filepath.Join("/home", "user", ".config", "voice", "logs"); TaskLogsDir(root, cwd) != want {
+		t.Fatalf("TaskLogsDir() = %q, want %q", TaskLogsDir(root, cwd), want)
 	}
 	// The task name is normalized into the filename, so a name with spaces
 	// or capitals cannot produce a path the shell has to quote.
-	if want := filepath.Join(root, "tasks", "logs", "my-app.log"); TaskLogPath(root, "My App") != want {
-		t.Fatalf("TaskLogPath() = %q, want %q", TaskLogPath(root, "My App"), want)
+	if want := filepath.Join("/home", "user", ".config", "voice", "logs", "my-app.log"); TaskLogPath(root, cwd, "My App") != want {
+		t.Fatalf("TaskLogPath() = %q, want %q", TaskLogPath(root, cwd, "My App"), want)
 	}
-	if want := filepath.Join(root, "tasks", "logs", "my-app.err"); TaskErrPath(root, "My App") != want {
-		t.Fatalf("TaskErrPath() = %q, want %q", TaskErrPath(root, "My App"), want)
+	if want := filepath.Join("/home", "user", ".config", "voice", "logs", "my-app.err"); TaskErrPath(root, cwd, "My App") != want {
+		t.Fatalf("TaskErrPath() = %q, want %q", TaskErrPath(root, cwd, "My App"), want)
+	}
+	// Empty or root cwd falls back to <root>/tasks/logs.
+	if want := filepath.Join(root, "tasks", "logs"); TaskLogsDir(root, "") != want {
+		t.Fatalf("TaskLogsDir(empty) = %q, want %q", TaskLogsDir(root, ""), want)
+	}
+	if want := filepath.Join(root, "tasks", "logs"); TaskLogsDir(root, "/") != want {
+		t.Fatalf("TaskLogsDir(/) = %q, want %q", TaskLogsDir(root, "/"), want)
 	}
 }
 

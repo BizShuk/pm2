@@ -33,10 +33,12 @@ State directory: `~/.config/pm2/`
 ├── daemon.stopped    # marker written by pm2 daemon stop
 ├── logs/             # the daemon's own log
 │   └── daemon.log
-└── tasks/logs/       # every managed task's logs, one flat directory
-    ├── <task-name>.log
-    ├── <task-name>.err
-    └── <task-name>.<YYYY-MM-DD>.log
+└── tasks/logs/       # fallback only when cwd is empty or "/"
+
+~/.config/<cwd-last-folder>/logs/   # managed task logs (derived from cwd + name)
+├── <task-name>.log
+├── <task-name>.err
+└── <task-name>.<YYYY-MM-DD>.log
 ```
 
 ---
@@ -156,7 +158,8 @@ pm2 task start /path/to/ecosystem.config.js
 | `max_restarts` | int               | `15`                         | Auto-restart limit before giving up                         |
 
 Log paths are not configurable: every task writes to
-`~/.config/pm2/tasks/logs/<task-name>.log` and `<task-name>.err`.
+`~/.config/<cwd-last-folder>/logs/<task-name>.log` and `<task-name>.err`
+(falling back to `~/.config/pm2/tasks/logs/` when `cwd` is empty or `/`).
 
 ---
 

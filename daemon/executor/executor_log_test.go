@@ -17,8 +17,8 @@ func TestStartTimestampsAndRotatesManagedOutput(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	logPath := process.TaskLogPath(dir, "logger")
-	errPath := process.TaskErrPath(dir, "logger")
+	logPath := process.TaskLogPath(dir, dir, "logger")
+	errPath := process.TaskErrPath(dir, dir, "logger")
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
@@ -42,7 +42,7 @@ func TestStartTimestampsAndRotatesManagedOutput(t *testing.T) {
 	}
 	executor.Watch(result.Cmd, result.OutF, result.ErrF, result.Watcher, nil, nil)
 
-	logsDir := process.TaskLogsDir(dir)
+	logsDir := process.TaskLogsDir(dir, dir)
 	assertExecutorFile(t, filepath.Join(logsDir, "logger.2000-01-01.log"),
 		"[2000-01-01 01:00:00] old stdout\n")
 	assertExecutorFile(t, filepath.Join(logsDir, "logger.2000-01-02.log"),

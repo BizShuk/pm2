@@ -38,7 +38,7 @@ func TestLogsMonitorIsInteractiveSubcommand(t *testing.T) {
 	// The browser reads the task log directory, not the daemon's process
 	// list, and its help must say so: the two answer different questions
 	// about which logs exist.
-	if !strings.Contains(monitorCmd.Short, "~/.config/pm2/tasks/logs") {
+	if !strings.Contains(monitorCmd.Short, "~/.config/*/logs") {
 		t.Fatalf("logs monitor Short = %q, want the task log dir named", monitorCmd.Short)
 	}
 	if !strings.Contains(strings.ToLower(monitorCmd.Long), "not from the daemon") {

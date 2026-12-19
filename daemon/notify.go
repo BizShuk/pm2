@@ -172,11 +172,11 @@ func (pm *ProcessManager) buildTaskFailureMessage(info process.ProcessInfo, trig
 	taskKey := cronKey(ns, info.Name)
 	logFile := info.LogFile
 	if logFile == "" && pm.homeDir != "" {
-		logFile = process.TaskLogPath(pm.homeDir, info.Name)
+		logFile = process.TaskLogPath(pm.homeDir, info.CWD, info.Name)
 	}
 	errFile := info.ErrorFile
 	if errFile == "" && pm.homeDir != "" {
-		errFile = process.TaskErrPath(pm.homeDir, info.Name)
+		errFile = process.TaskErrPath(pm.homeDir, info.CWD, info.Name)
 	}
 
 	stdoutLines := logfile.TailLines(logFile, failureLogTailLines)
@@ -207,8 +207,12 @@ func (pm *ProcessManager) notifyLaunchFailure(namespace, name, trigger string, c
 	}
 	var stdoutLines, stderrLines []string
 	if pm.homeDir != "" {
-		stdoutLines = logfile.TailLines(process.TaskLogPath(pm.homeDir, name), failureLogTailLines)
-		stderrLines = logfile.TailLines(process.TaskErrPath(pm.homeDir, name), failureLogTailLines)
+		cwd := ""
+		if info, ok := pm.reg.SnapshotOne(taskKey); ok {
+			cwd = info.CWD
+		}
+		stdoutLines = logfile.TailLines(process.TaskLogPath(pm.homeDir, cwd, name), failureLogTailLines)
+		stderrLines = logfile.TailLines(process.TaskErrPath(pm.homeDir, cwd, name), failureLogTailLines)
 	}
 	msg := formatTaskFailureMessage(localHostname(), taskKey, reason, trigger, stdoutLines, stderrLines)
 	pm.sendNotification(taskKey, msg)

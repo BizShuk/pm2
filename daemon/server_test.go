@@ -551,8 +551,8 @@ func TestStartAppLogsIntoTheSharedTaskLogDir(t *testing.T) {
 	// root joined with the normalized task name, so no user-supplied string
 	// — a `~`, a relative path, a name with spaces — can steer a log file
 	// out of the directory pm2 owns.
-	wantLog := process.TaskLogPath(testDir, "Log Path Check")
-	wantErr := process.TaskErrPath(testDir, "Log Path Check")
+	wantLog := process.TaskLogPath(testDir, pi[0].CWD, "Log Path Check")
+	wantErr := process.TaskErrPath(testDir, pi[0].CWD, "Log Path Check")
 	if pi[0].LogFile != wantLog {
 		t.Errorf("LogFile = %q, want %q", pi[0].LogFile, wantLog)
 	}

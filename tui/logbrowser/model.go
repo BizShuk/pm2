@@ -45,6 +45,7 @@ type deletedMsg struct {
 // Model is the Bubble Tea controller for browsing and deleting log files.
 type Model struct {
 	root          string
+	scanConfig    bool
 	initialTarget string
 	screen        screen
 	tasks         []logfile.TaskLogs
@@ -60,9 +61,9 @@ type Model struct {
 	notice        string
 }
 
-// New returns a log browser rooted at the application Tree Explorer for every
-// application under root. initialTarget names an application directory and
-// only affects which row starts selected and expanded.
+// New returns a log browser rooted at a single flat log directory.
+// initialTarget names a task and only affects which row starts selected and
+// expanded.
 func New(root, initialTarget string) Model {
 	return Model{
 		root:          root,
@@ -75,8 +76,19 @@ func New(root, initialTarget string) Model {
 	}
 }
 
-// Init scans the config root for application log directories.
+// NewConfig returns a log browser scanning every <configRoot>/<app>/logs
+// directory (excluding pm2/logs).
+func NewConfig(configRoot, initialTarget string) Model {
+	m := New(configRoot, initialTarget)
+	m.scanConfig = true
+	return m
+}
+
+// Init scans the log root for task log files.
 func (m Model) Init() tea.Cmd {
+	if m.scanConfig {
+		return loadConfigTasks(m.root)
+	}
 	return loadTasks(m.root)
 }
 

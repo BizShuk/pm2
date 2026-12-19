@@ -68,6 +68,43 @@ func ListTasks(dir string) ([]TaskLogs, error) {
 	return tasks, nil
 }
 
+// ListConfigTasks scans every <configDir>/<app>/logs directory (excluding
+// pm2/logs, which holds the daemon's own log) and merges the discovered tasks
+// ordered by task name. Missing directories are ignored.
+func ListConfigTasks(configDir string) ([]TaskLogs, error) {
+	entries, err := os.ReadDir(configDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read config dir %q: %w", configDir, err)
+	}
+
+	grouped := make(map[string][]FileInfo)
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == "pm2" {
+			continue
+		}
+		logDir := filepath.Join(configDir, entry.Name(), "logs")
+		logEntries, err := os.ReadDir(logDir)
+		if err != nil {
+			continue
+		}
+		for _, file := range listEntries(logDir, logEntries) {
+			stem := taskStem(file.Name)
+			grouped[stem] = append(grouped[stem], file)
+		}
+	}
+
+	tasks := make([]TaskLogs, 0, len(grouped))
+	for name, files := range grouped {
+		sortFiles(files)
+		tasks = append(tasks, TaskLogs{Task: name, Files: files})
+	}
+	sort.Slice(tasks, func(i, j int) bool { return tasks[i].Task < tasks[j].Task })
+	return tasks, nil
+}
+
 // taskStem strips the stream extension and any rotation date from a log file
 // name, leaving the task name: worker.err, worker.log and
 // worker.2026-07-29.log all belong to "worker".

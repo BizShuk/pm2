@@ -56,11 +56,17 @@ func SocketPath() string {
 	return socketPath()
 }
 
-// TaskLogsDir returns the single directory every managed task logs into,
+// ConfigDir returns the parent config directory (~/.config) that holds per-app
+// log directories (~/.config/<app>/logs).
+func ConfigDir() string {
+	return filepath.Dir(pm2Home())
+}
+
+// TaskLogsDir returns the fallback managed-task log directory,
 // ~/.config/pm2/tasks/logs. It is not created here — the log browser reads
 // it, and a reader must not invent the directory it is reporting on.
 func TaskLogsDir() string {
-	return process.TaskLogsDir(pm2Home())
+	return process.TaskLogsDir(pm2Home(), "")
 }
 
 // DaemonLogsDir returns ~/.config/pm2/logs, where the daemon's own rotating
