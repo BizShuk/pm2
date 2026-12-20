@@ -18,6 +18,6 @@
     "run:daemon:start": "./scripts/daemon.sh start",
     "run:daemon:stop": "./scripts/daemon.sh stop",
     "run:daemon:restart": "./scripts/daemon.sh restart",
-    "run:grafana-dashboards": "inf grafana push"
+    "deploy:grafana-dashboard": "inf deploy grafana"
   }
 }
