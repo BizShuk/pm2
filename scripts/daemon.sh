@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Manage the local pm2 daemon lifecycle (start | stop | restart).
 # Invoked via pnpm scripts (`pnpm run run:daemon:{start,stop,restart}`,
-# `pnpm run deploy`, `pnpm run destroy`).
+# `pnpm run deploy`, `pnpm run stop`).
 
 PM2_BIN="${PM2_BIN:-pm2}"
 PM2_HOME="${HOME}/.config/pm2"
