@@ -1,8 +1,14 @@
-# pm2 待辦清單 (TODO)
+# TODO
 
-`plans/` 審查後尚未完成或需後續處理的項目。已完成並驗證 (build + `go test ./...` 全綠) 的計畫已移至 `docs/specs/`。
+`plans/` 審查後尚未完成或需後續處理的項目. 已完成並驗證 (build + `go test ./...` 全綠) 的計畫已移至 `docs/specs/`.
 
 ## Architecture
+
+## Plans
+
+- [plans/2026-07-23-pm2-event-stream.md](plans/2026-07-23-pm2-event-stream.md)
+- [plans/2026-11-22-pm2-log-analyzer.md](plans/2026-11-22-pm2-log-analyzer.md)
+- [plans/2026-12-01-pm2-hooks-metrics.md](plans/2026-12-01-pm2-hooks-metrics.md)
 
 ## Archive
 
