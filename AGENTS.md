@@ -370,7 +370,7 @@ pm2/
 │   │                         alert -> one line on event="task_alert"
 │   ├── slack/                alert -> Slack directly (failures stay in notify.go)
 │   └── shell/                runs `hooks:` commands; unsupervised, 30 s cap
-├── config/dashboard/pm2/overview.json   `pm2 · Overview` (inf grafana push)
+├── config/grafana/pm2/overview.json   `pm2 · Overview` (inf grafana push)
 ├── plans/
 │   └── 2026-07-23-pm2-event-stream.md  Draft architecture for the read-only
 │                                       CloudEvents event/log subscription plane

@@ -864,7 +864,7 @@ the daemon pushes, with `service="pm2"` and `host=<short hostname>`:
 `task_*` covers scheduled script tasks, tasks with subtasks, and subtasks — a
 long-running service is not a "run". A stopped (`cancelled`) run is not
 counted. The `pm2 · Overview` dashboard lives in
-`config/dashboard/pm2/overview.json`; push it with `pnpm run run:grafana-dashboards`.
+`config/grafana/pm2/overview.json`; push it with `pnpm run run:grafana-dashboards`.
 
 **Alerts** — set `alertmanager_url` (`pm2 config --update alertmanager_url=...`,
 or env `ALERTMANAGER_URL`), e.g.
