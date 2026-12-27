@@ -111,6 +111,14 @@ type ProcessManager struct {
 	// (shutdown, a test's temp directory) would otherwise race a write
 	// it cannot see. WaitForExits is the join.
 	exits sync.WaitGroup
+
+	// taskLocks serializes lifecycle operations (start/stop/restart/
+	// pause/resume/delete/cron-fire/auto-restart) per task key so two
+	// overlapping calls cannot spawn duplicate children or overwrite a
+	// live process handle before it is stopped. Lock order:
+	// taskLock -> pm.reg lock. taskMu only guards map access.
+	taskMu    sync.Mutex
+	taskLocks map[string]*sync.Mutex
 }
 
 // NewProcessManager returns an initialized ProcessManager ready to
@@ -182,6 +190,24 @@ func (pm *ProcessManager) RUnlock() { pm.reg.RUnlock() }
 // network.Manager interface implementation
 // ---------------------------------------------------------------------------
 
+// lockTask returns an unlock function for the per-task lifecycle mutex
+// associated with key. Must NOT be called while holding pm.reg's lock.
+func (pm *ProcessManager) lockTask(key string) func() {
+	pm.taskMu.Lock()
+	if pm.taskLocks == nil {
+		pm.taskLocks = make(map[string]*sync.Mutex)
+	}
+	mu := pm.taskLocks[key]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		pm.taskLocks[key] = mu
+	}
+	pm.taskMu.Unlock()
+
+	mu.Lock()
+	return mu.Unlock
+}
+
 // StartApp handles the RPC `start` command. It resolves the namespace,
 // expands instances to N names, stops any pre-existing process that
 // shares (namespace, name, configFile), and launches each one.
@@ -222,9 +248,12 @@ func (pm *ProcessManager) StartApp(req *model.AppStartReq) ([]process.ProcessInf
 			name = fmt.Sprintf("%s-%d", req.Name, i)
 		}
 
+		key := cronKey(ns, name)
+		unlock := pm.lockTask(key)
 		existing, _, ok := pm.reg.LookupExistingForLaunch(ns, name, req.ConfigFile)
 		if ok {
 			if existing.Info.Script != req.Script {
+				unlock()
 				return infos, fmt.Errorf(
 					"process %q already exists with script %q; use 'pm2 task delete %q' first or use a different name",
 					name, existing.Info.Script, name,
@@ -233,7 +262,8 @@ func (pm *ProcessManager) StartApp(req *model.AppStartReq) ([]process.ProcessInf
 			_ = pm.stopProcess(existing)
 		}
 
-		info, err := pm.launchProcess(name, req)
+		info, err := pm.launchProcessWithLocked(name, req, runhistory.TriggerManual)
+		unlock()
 		if err != nil {
 			return infos, fmt.Errorf("launch %s: %w", name, err)
 		}
@@ -259,7 +289,12 @@ func (pm *ProcessManager) StopByName(name string) error {
 	}
 	if len(targets) > 0 {
 		for _, mp := range targets {
-			_ = pm.stopProcess(mp)
+			key := cronKey(mp.Info.Namespace, mp.Info.Name)
+			unlock := pm.lockTask(key)
+			if current, ok := pm.reg.Get(key); ok {
+				_ = pm.stopProcess(current)
+			}
+			unlock()
 		}
 		pm.autoSave("stop")
 	}
@@ -323,14 +358,17 @@ func (pm *ProcessManager) restartTargets(name, trigger string) error {
 func (pm *ProcessManager) restartProcesses(targets []*ManagedProcess, trigger string) {
 	for _, mp := range targets {
 		key := cronKey(mp.Info.Namespace, mp.Info.Name)
+		unlock := pm.lockTask(key)
 		var (
 			appCfg process.AppConfig
 			pname  string
 		)
 		if !pm.reg.UpdateInfo(key, func(current *ManagedProcess) {
+			mp = current
 			appCfg = current.Info.AppConfig
 			pname = current.Info.Name
 		}) {
+			unlock()
 			continue
 		}
 		req := &model.AppStartReq{
@@ -338,7 +376,8 @@ func (pm *ProcessManager) restartProcesses(targets []*ManagedProcess, trigger st
 			CronTriggered: true,
 		}
 		_ = pm.stopProcess(mp)
-		_, _ = pm.launchProcessWith(pname, req, trigger)
+		_, _ = pm.launchProcessWithLocked(pname, req, trigger)
+		unlock()
 	}
 }
 
@@ -365,13 +404,17 @@ func (pm *ProcessManager) PauseByName(name string) error {
 		return nil
 	}
 	for _, mp := range targets {
-		_ = pm.stopProcess(mp)
 		key := cronKey(mp.Info.Namespace, mp.Info.Name)
-		pm.reg.UpdateInfo(key, func(mp *ManagedProcess) {
-			mp.paused = true
-			mp.Info.Status = process.StatusPaused
-		})
-		pm.emitOperator(hook.PhasePaused, key)
+		unlock := pm.lockTask(key)
+		if current, ok := pm.reg.Get(key); ok {
+			_ = pm.stopProcess(current)
+			pm.reg.UpdateInfo(key, func(mp *ManagedProcess) {
+				mp.paused = true
+				mp.Info.Status = process.StatusPaused
+			})
+			pm.emitOperator(hook.PhasePaused, key)
+		}
+		unlock()
 	}
 	pm.autoSave("pause")
 	return nil
@@ -400,6 +443,7 @@ func (pm *ProcessManager) ResumeByName(name string) error {
 	}
 	for _, mp := range targets {
 		key := cronKey(mp.Info.Namespace, mp.Info.Name)
+		unlock := pm.lockTask(key)
 		var (
 			paused bool
 			appCfg process.AppConfig
@@ -409,12 +453,15 @@ func (pm *ProcessManager) ResumeByName(name string) error {
 			appCfg = current.Info.AppConfig
 		})
 		if !paused {
+			unlock()
 			continue
 		}
 		req := &model.AppStartReq{AppConfig: appCfg}
-		if _, err := pm.launchProcessWith(appCfg.Name, req, runhistory.TriggerResurrect); err != nil {
+		if _, err := pm.launchProcessWithLocked(appCfg.Name, req, runhistory.TriggerResurrect); err != nil {
+			unlock()
 			return fmt.Errorf("resume %s: %w", appCfg.Name, err)
 		}
+		unlock()
 		pm.emitOperator(hook.PhaseResumed, key)
 	}
 	pm.autoSave("resume")
@@ -441,10 +488,14 @@ func (pm *ProcessManager) DeleteByName(name string) error {
 		return nil
 	}
 	for _, mp := range targets {
-		_ = pm.stopProcess(mp)
 		key := cronKey(mp.Info.Namespace, mp.Info.Name)
-		pm.reg.Remove(key)
-		pm.emitOperator(hook.PhaseDeleted, key)
+		unlock := pm.lockTask(key)
+		if current, ok := pm.reg.Get(key); ok {
+			_ = pm.stopProcess(current)
+			pm.reg.Remove(key)
+			pm.emitOperator(hook.PhaseDeleted, key)
+		}
+		unlock()
 	}
 	pm.autoSave("delete")
 	return nil

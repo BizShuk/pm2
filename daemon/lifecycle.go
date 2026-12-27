@@ -82,26 +82,27 @@ func (pm *ProcessManager) onProcessExit(mp *ManagedProcess, exit executor.ExitIn
 		go func() {
 			time.Sleep(pm.RestartDelay)
 
+			unlock := pm.lockTask(key)
+			defer unlock()
+
 			var (
-				appCfg process.AppConfig
-				procNS string
-				procNm string
+				appCfg  process.AppConfig
+				procNm  string
+				restart bool
 			)
 			ok := pm.reg.UpdateInfo(key, func(current *ManagedProcess) {
-				if current != mp || current.stopping {
-					shouldRestart = false
+				if current != mp || current.stopping || current.paused {
 					return
 				}
+				restart = true
 				appCfg = current.Info.AppConfig
-				procNS = current.Info.Namespace
 				procNm = current.Info.Name
 			})
-			if !ok || !shouldRestart {
+			if !ok || !restart {
 				return
 			}
-			_ = procNS
 			req := &model.AppStartReq{AppConfig: appCfg}
-			_, _ = pm.launchProcessWith(procNm, req, runhistory.TriggerAutoRestart)
+			_, _ = pm.launchProcessWithLocked(procNm, req, runhistory.TriggerAutoRestart)
 		}()
 	}
 
@@ -155,6 +156,9 @@ const CronStatusRunning = "running"
 
 func (pm *ProcessManager) triggerCron(ns, name string, originalReq *model.AppStartReq) {
 	key := cronKey(ns, name)
+	unlock := pm.lockTask(key)
+	defer unlock()
+
 	mp, ok := pm.reg.Get(key)
 	if !ok {
 		return
@@ -180,7 +184,7 @@ func (pm *ProcessManager) triggerCron(ns, name string, originalReq *model.AppSta
 	triggerReq.CronTriggered = true
 
 	_ = pm.stopProcess(mp)
-	_, err := pm.launchProcessWith(name, &triggerReq, runhistory.TriggerCron)
+	_, err := pm.launchProcessWithLocked(name, &triggerReq, runhistory.TriggerCron)
 
 	// "running" — launched, outcome unknown. onProcessExit replaces it
 	// with ok/failed once the child actually exits. A launch that never

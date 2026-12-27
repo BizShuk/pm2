@@ -17,15 +17,53 @@ func (pm *ProcessManager) launchProcess(name string, req *model.AppStartReq) (pr
 	return pm.launchProcessWith(name, req, runhistory.TriggerManual)
 }
 
-// launchProcessWith is the ProcessManager-side wrapper around
-// executor.Start. It owns the registry-state side of a launch (id
-// assignment, mp construction, registry write, cron registration) and
-// delegates all OS operations to the Executor.
+// launchProcessWith acquires the per-task lifecycle lock and delegates
+// to launchProcessWithLocked.
+func (pm *ProcessManager) launchProcessWith(name string, req *model.AppStartReq, trigger string) (process.ProcessInfo, error) {
+	ns := req.Namespace
+	if ns == "" {
+		ns = process.DefaultNamespace
+	}
+	unlock := pm.lockTask(cronKey(ns, name))
+	defer unlock()
+	return pm.launchProcessWithLocked(name, req, trigger)
+}
+
+// launchProcessWithLocked is the ProcessManager-side wrapper around
+// executor.Start. Callers must hold pm.lockTask(cronKey(ns, name)) so
+// that the pre-launch paused/existing checks, optional stop of a live
+// existing process, fork/exec, and registry swap are serialized per task.
 //
 // trigger records why this run started. It is stamped onto the entry
 // under the same write lock that installs it, because onProcessExit —
 // which is where the run journal is written — has no other way to know.
-func (pm *ProcessManager) launchProcessWith(name string, req *model.AppStartReq, trigger string) (process.ProcessInfo, error) {
+func (pm *ProcessManager) launchProcessWithLocked(name string, req *model.AppStartReq, trigger string) (process.ProcessInfo, error) {
+	ns := req.Namespace
+	if ns == "" {
+		ns = process.DefaultNamespace
+	}
+
+	// Guard before executor.Start so a cron-triggered/restart launch for
+	// a paused entry never forks a child process only to discard it.
+	// Also stop any live existing process before overwriting the entry
+	// in the registry so no child handle can ever be orphaned.
+	pm.RLock()
+	existingPre, _, okPre := pm.reg.findExistingForLaunchUnderLock(ns, name, req.ConfigFile)
+	pausedPre := okPre && existingPre.paused
+	var pausedInfo process.ProcessInfo
+	if pausedPre {
+		pausedInfo = existingPre.Info
+	}
+	hasLiveExisting := okPre && existingPre.Info.PID != 0 && existingPre.Cmd != nil && existingPre.Cmd.Process != nil
+	pm.RUnlock()
+
+	if pausedPre && req.CronTriggered {
+		return pausedInfo, nil
+	}
+	if hasLiveExisting {
+		_ = pm.stopProcess(existingPre)
+	}
+
 	onFileChanged := func() {
 		// restartTargets, not RestartByName: a watch-triggered restart is
 		// not a user operation and changes nothing that dump.json stores.
@@ -76,16 +114,14 @@ func (pm *ProcessManager) launchProcessWith(name string, req *model.AppStartReq,
 		pid = result.Cmd.Process.Pid
 	}
 
-	ns := req.Namespace
-	if ns == "" {
-		ns = process.DefaultNamespace
-	}
-
 	existing, oldKey, ok := pm.reg.findExistingForLaunchUnderLock(ns, name, req.ConfigFile)
 
 	if ok && existing.paused && req.CronTriggered {
 		info := existing.Info
-		go pm.executor.Watch(result.Cmd, result.OutF, result.ErrF, result.Watcher, nil, nil)
+		go func() {
+			_ = pm.executor.Stop(result.Cmd, nil, nil, nil)
+			pm.executor.Watch(result.Cmd, result.OutF, result.ErrF, result.Watcher, nil, nil)
+		}()
 		return info, nil
 	}
 
