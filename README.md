@@ -472,8 +472,8 @@ Every task operation saves automatically — `start` / `apply`, `restart`,
 therefore already matches the last thing you did, so a daemon restart right
 afterwards will not resurrect a deleted task, forget a newly added one, or
 undo a pause. Running `pm2 save` by hand is now only needed to force a
-checkpoint; the periodic auto-save (default every 10 minutes,
-`PM2_AUTO_SAVE_INTERVAL`) remains as a backstop.
+checkpoint; the periodic auto-save (default every hour after the daemon
+starts, `PM2_AUTO_SAVE_INTERVAL`) remains as a backstop.
 
 Cron fires and file-watch restarts deliberately do not trigger a save: they
 are not operations you issued and they change nothing that is persisted.

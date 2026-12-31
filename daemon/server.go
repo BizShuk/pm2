@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"time"
 
 	_ "github.com/bizshuk/gosdk/v2/log" // initialize gosdk slog default handler
 
@@ -101,7 +100,7 @@ func (s *Server) Listen(socketPath string) error {
 	s.startWeb()
 
 	go s.startAutoResurrect()
-	go s.startAutoSave()
+	defer s.startHourlyAutoSave()()
 
 	return network.Serve(ln, s.ProcessManager)
 }
@@ -117,28 +116,4 @@ func (s *Server) startAutoResurrect() {
 		slog.Info("auto-resurrect completed successfully")
 	}
 	s.emitDaemonStart()
-}
-
-func (s *Server) startAutoSave() {
-	intervalStr := os.Getenv("PM2_AUTO_SAVE_INTERVAL")
-	interval := 10 * time.Minute
-	if intervalStr != "" {
-		if d, err := time.ParseDuration(intervalStr); err == nil {
-			interval = d
-		} else {
-			slog.Error("invalid PM2_AUTO_SAVE_INTERVAL", "interval", intervalStr, "err", err)
-		}
-	}
-
-	slog.Info("auto-save enabled", "interval", interval, "firstRunIn", interval)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		if err := s.Save(); err != nil {
-			slog.Error("auto-save failed", "err", err)
-		} else {
-			slog.Info("auto-save: processes persisted successfully")
-		}
-	}
 }

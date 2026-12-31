@@ -4,7 +4,7 @@ import "log/slog"
 
 // autoSave persists the registry to dump.json immediately after any task
 // operation issued through the CLI: start, restart, stop, pause, resume,
-// and delete. Without it the dump only caught up on the 10-minute
+// and delete. Without it the dump only caught up on the hourly
 // auto-save tick, so a daemon restart in between replayed a stale world —
 // a deleted task came back, a paused task resumed itself.
 //

@@ -98,6 +98,12 @@ type ProcessManager struct {
 	startedAt    time.Time
 	RestartDelay time.Duration
 
+	// stopAutoSave joins the hourly dump goroutine. KillAll calls it
+	// because `pm2 daemon kill` exits with os.Exit, which skips the
+	// defer Listen registered. Nil in unit tests that never called
+	// Listen. Safe to call more than once.
+	stopAutoSave func()
+
 	// suppressAutoSave disables the per-change autoSave hook while
 	// Resurrect is replaying dump.json. Writing the dump back while
 	// reading from it would let a single failed launch erase that
@@ -556,6 +562,9 @@ func (pm *ProcessManager) Resurrect() error {
 //
 // Satisfies network.Manager (CmdKill).
 func (pm *ProcessManager) KillAll() {
+	if pm.stopAutoSave != nil {
+		pm.stopAutoSave()
+	}
 	if pm.remoteHub != nil {
 		pm.remoteHub.Close()
 	}
